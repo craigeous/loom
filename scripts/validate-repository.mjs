@@ -399,10 +399,6 @@ async function validateMetadata() {
       report("README.md", "missing exact supported client-floor statement: Claude Code 2.1.216 and Codex CLI 0.144.6");
       structurallyValid = false;
     }
-    if (!readme.includes("static scaffolding only")) {
-      report("README.md", "missing static Codex scaffolding limitation");
-      structurallyValid = false;
-    }
   }
 
   const v030FixtureBindings = [

@@ -188,9 +188,9 @@ hc_wire_allowed() {
 @test "invalid root, invalid JSON, and wrong-typed command fail closed" {
     run env LOOM_ROLE=orchestrator "$LOOM_TEST_BASH" "$GUARD" <<<'{"tool_input":{"command":"ls"}}'
     [ "$status" -eq 2 ]
-    run env CLAUDE_PLUGIN_ROOT="$REAL_ROOT" "$LOOM_TEST_BASH" "$GUARD" <<<'not json'
+    run env LOOM_ROLE=orchestrator CLAUDE_PLUGIN_ROOT="$REAL_ROOT" "$LOOM_TEST_BASH" "$GUARD" <<<'not json'
     [ "$status" -eq 2 ]
-    run env CLAUDE_PLUGIN_ROOT="$REAL_ROOT" "$LOOM_TEST_BASH" "$GUARD" <<<'{"tool_input":{"command":5}}'
+    run env LOOM_ROLE=orchestrator CLAUDE_PLUGIN_ROOT="$REAL_ROOT" "$LOOM_TEST_BASH" "$GUARD" <<<'{"tool_input":{"command":5}}'
     [ "$status" -eq 2 ]
 }
 
@@ -365,4 +365,14 @@ hc_wire_allowed() {
         hc_wire_allowed orchestrator "$c"
         hc_wire_allowed "" "$c"
     done
+}
+
+@test "unset LOOM_ROLE exits 0 immediately even with unset plugin root or invalid JSON" {
+    run env -u LOOM_ROLE -u PLUGIN_ROOT -u CLAUDE_PLUGIN_ROOT "$LOOM_TEST_BASH" "$GUARD" <<<'{"tool_input":{"command":"git fetch origin main"}}'
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+
+    run env -u LOOM_ROLE -u PLUGIN_ROOT -u CLAUDE_PLUGIN_ROOT "$LOOM_TEST_BASH" "$GUARD" <<<'not json'
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
 }

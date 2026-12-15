@@ -497,3 +497,43 @@ assert_fixture() {
     [ "$status" -eq 2 ]
     [ "$output" = "Loom hook input invalid for pre-tool-use." ]
 }
+
+@test "cwd: non-Loom git repo with unset LOOM_ROLE passes through" {
+    local repo json1 json2
+    repo="$(mktemp -d)"
+    git -C "$repo" init -q
+    json1=$(jq -cn --arg cwd "$repo" --arg cmd "git log --author=alice" '{cwd:$cwd,tool_input:{command:$cmd}}')
+    json2=$(jq -cn --arg cwd "$repo" --arg cmd "git commit --author=evil -m z" '{cwd:$cwd,tool_input:{command:$cmd}}')
+
+    run env -u LOOM_ROLE CLAUDE_PLUGIN_ROOT="$REAL_ROOT" "$LOOM_TEST_BASH" "$GUARD" <<<"$json1"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+
+    run env -u LOOM_ROLE CLAUDE_PLUGIN_ROOT="$REAL_ROOT" "$LOOM_TEST_BASH" "$GUARD" <<<"$json2"
+    rm -rf "$repo"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "cwd: non-Loom git repo with active LOOM_ROLE still blocks identity override" {
+    local repo json
+    repo="$(mktemp -d)"
+    git -C "$repo" init -q
+    json=$(jq -cn --arg cwd "$repo" --arg cmd "git commit --author=evil -m z" '{cwd:$cwd,tool_input:{command:$cmd}}')
+
+    run env LOOM_ROLE=developer CLAUDE_PLUGIN_ROOT="$REAL_ROOT" "$LOOM_TEST_BASH" "$GUARD" <<<"$json"
+    rm -rf "$repo"
+    [ "$status" -eq 2 ]
+}
+
+@test "cwd: Loom-managed git repo with unset LOOM_ROLE still blocks identity override" {
+    local repo json
+    repo="$(mktemp -d)"
+    git -C "$repo" init -q
+    mkdir -p "$repo/.docs/status"
+    json=$(jq -cn --arg cwd "$repo" --arg cmd "git commit --author=evil -m z" '{cwd:$cwd,tool_input:{command:$cmd}}')
+
+    run env -u LOOM_ROLE CLAUDE_PLUGIN_ROOT="$REAL_ROOT" "$LOOM_TEST_BASH" "$GUARD" <<<"$json"
+    rm -rf "$repo"
+    [ "$status" -eq 2 ]
+}

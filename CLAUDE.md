@@ -1,7 +1,7 @@
 # CLAUDE.md — loom
 
-loom is a Claude Code plugin that automates a spec-driven development loop with
-five blind-reviewed roles. This file is the entry point for any agent working in
+loom is a multi-client plugin (Claude Code, Codex CLI, Antigravity) that automates a
+spec-driven development loop with five cold-evaluated roles. This file is the entry point for any agent working in
 this repo.
 <!-- loom:project-instructions begin schema=loom-project-instructions/v1 sha256=1c04cef53e48e9ca8830087536edc77948f71b176de0e02393defaddb495ee11 -->
 ## Loom project instructions
@@ -28,7 +28,7 @@ this repo.
 
 ## What loom is (one paragraph)
 
-loom is a Claude Code **plugin**. The **orchestrator is the main session running
+loom is a multi-client **plugin** (Claude Code, Codex CLI, Antigravity; see README.md and spec 10). The **orchestrator is the main session running
 the `/loom:run` command**; it spawns five cold role agents — researcher, planner, plan
 evaluator, developer, code evaluator — each on a chosen model **tier** (sub-agents
 can't spawn sub-agents, so only the orchestrator spawns). Roles never share live
@@ -42,10 +42,10 @@ after approval and change only via planning. Design decisions are in
 ## Map (where authoritative things live)
 
 - **`plugins/loom/`** — commands/agents (thin Claude adapters), `roles/*.md` (canonical role contracts), `skills/loom-*` (shared client-neutral workflow bodies), hooks, and separate Claude/Codex manifests; catalogs are `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`.
-- **`plugins/loom/adapters/`** — the v0.2.0 compatibility matrix, installed-root bindings, and release-owned static metadata fixtures.
+- **`plugins/loom/adapters/`** — versioned compatibility matrices (v0.2.0, v0.3.0), installed-root/host bindings, and release metadata fixtures.
 - **`.docs/`** — loom's own design memory (dogfooding); not a plugin component.
-- **`plugins/loom/hooks/`** — `git-identity-guard.sh` (ADR 0003) + `precompact-write-ahead-backstop.sh` (ADR 0013 §Decision 5); one shared `hooks.json` for both clients (policy/wire split at the executable boundary, spec 08; 12-case (2 clients × 2 events × 3 outcomes; 48 fixture files at 4/case) `hooks/fixtures/hook-wire-v1/` product); shell-gated.
-- **`plugins/loom/bin/`** — `loom` (unified CLI entry point), `loom-doctor` (foundation diagnostics), `loom-coord` (multi-session coordination CLI; ADR 0014/0015/0016), `loom-land` (remote landing helper; ADR 0020), `loom-review` (local 3-finder review runner; ADR 0021), `loom-eval-workspace` (sanitized workspace and gate runner; ADR 0022), `loom-resolve-helper` (installed-root helper resolution), `loom-launch-role` (sole client role launcher, compatibility-matrix-driven), `loom-verify-identity` (post-commit identity check), `loom-host-hc` (observation and cleanup helper for `hc`, launch unsupported), `loom-host-orca` (observation and cleanup helper for `orca`, launch unsupported); on `$PATH`.
+- **`plugins/loom/hooks/`** — `git-identity-guard.sh` (ADR 0003), `role-governance-guard.sh`, and `precompact-write-ahead-backstop.sh` (ADR 0013 §Decision 5); one shared `hooks.json` for both clients (policy/wire split at the executable boundary, spec 08; 12-case (2 clients × 2 events × 3 outcomes; 48 fixture files at 4/case) `hooks/fixtures/hook-wire-v1/` product); shell-gated.
+- **`plugins/loom/bin/`** — `loom` (unified CLI entry point), `loom-doctor` (foundation diagnostics), `loom-coord` (multi-session coordination CLI; ADR 0014/0015/0016), `loom-land` (remote landing helper; ADR 0020), `loom-review` (local 3-finder review runner; ADR 0021), `loom-eval-workspace` (sanitized workspace and gate runner; ADR 0022), `loom-resolve-helper` (installed-root helper resolution), `loom-launch-role` (sole client role launcher, compatibility-matrix-driven), `loom-verify-identity` (post-commit identity check), `loom-profile` (workflow profile resolver), `loom-decide` (optional SystemOne/Jev decision helper), `loom-host-hc` (observation and cleanup helper for `hc`, launch unsupported), `loom-host-orca` (observation and cleanup helper for `orca`, launch unsupported); on `$PATH`.
 - **`gates/rust.md`** — Rust gate loom imposes on managed projects.
 - **`references/init-detection.md`** — Greenfield/Unaligned/Initialized classifier; all `/loom:*` run this first (M2).
 - **`references/greenfield.md`** — Greenfield init body (scaffold + seed + CLAUDE.md + gate).

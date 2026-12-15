@@ -12,13 +12,14 @@ running the command — not one of the roles. Read this plus
 - **Files + git are truth.** Re-scan `.docs/` `Status:` lines + `git
   status`/`git log` after every agent — the `/loom:status` digest, **not artifact
   bodies**. Never rely on in-memory beliefs across a handoff.
-- **Stay thin (ADR 0012).** You default to the `sonnet` tier. Your context must
+- **Stay thin (ADR 0012).** You default to the **Standard** capability profile
+  (mapped to your client's mid-tier model via `loom-launch-role`). Your context must
   scale with the number of in-flight artifacts, not the size of the work product.
   See *Context discipline* below — it is not optional.
-- **Spawn the right tier** via the Task tool (`subagent_type`):
-  `loom:researcher` (haiku), `loom:planner` (opus), `loom:plan-evaluator` (opus),
-  `loom:developer` (sonnet), `loom:code-evaluator` (opus). Give each a focused
-  prompt naming the exact artifact/path.
+- **Spawn the right capability profile** via `loom-launch-role` (and your client's
+  subagent/launch adapter): `researcher` (**Economy**), `developer` (**Standard**),
+  `planner` / `plan-evaluator` / `code-evaluator` (**Deep review**). Give each a
+  focused prompt naming the exact artifact/path.
 - **Blind inputs for evaluators.** Give an evaluator ONLY the artifact + its
   authority (and, for code, the commit diff). Never pass author/identity hints.
 - **Commit per handoff, author-neutral.** **Producing** roles (researcher,
@@ -46,7 +47,7 @@ running the command — not one of the roles. Read this plus
 
 ## Context discipline (thin orchestrator — ADR 0012)
 
-You run on the `sonnet` tier; a correctly-thin orchestrator stays roughly flat in
+You run on the **Standard** capability profile; a correctly-thin orchestrator stays roughly flat in
 context across loop iterations regardless of tier, because the heavy material lives
 in sub-agents and in `.docs/`. If your context grows with the *size of the work*
 rather than the *number of in-flight artifacts*, that is the bug — not the model.
@@ -65,15 +66,13 @@ Four rules:
   returned signal — never by reading the critique or diff body. On a FAIL, the
   *developer* reads the eval; you do not. (The owner-claimed-gate pause is the one
   place you surface an artifact, and only to the owner.)
-- **Compaction = cold self-restart at ~60% of budget.** You run on Sonnet 4.6, which
-  is **context-aware**: it gets `<budget:token_budget>` up front and a
-  `<system_warning>Token usage: X/Y; Z remaining</system_warning>` after **every tool
-  call** — and you are nothing but tool calls, so you get a fresh reading constantly.
-  Watch it. When you have consumed roughly **60%** of the budget, **checkpoint to
+- **Compaction = cold self-restart at ~60% of budget.** Context-aware clients report
+  remaining token budget after tool calls — watch it. When you have consumed roughly
+  **60%** of the budget, **checkpoint to
   `status/handoff.md` and re-bootstrap from the status digest** with a fresh window
   rather than letting context degrade. Acting early is free: the restart is lossless
   because `.docs/` + git hold all durable state — the window never did. Raising the
-  budget (or running on `opus`) is an owner lever, not the primary answer.
+  budget (or switching to a **Deep review** model) is an owner lever, not the primary answer.
 
 The one unavoidable exception is the automated-review run step (below): it *must*
 execute in your window because sub-agents can't spawn. Treat it as

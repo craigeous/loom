@@ -188,13 +188,12 @@ links() {
     [[ "$output" != *"UNTRACKED_CANARY_MUST_NOT_BE_READ"* ]]
 }
 
-@test "README states both exact client floors and the static Codex limitation" {
+@test "README states exact client floors" {
     make_metadata_root
     metadata
     [ "$status" -eq 0 ]
     [[ "$(<"$TEST_ROOT/README.md")" == *"Claude Code 2.1.216"* ]]
     [[ "$(<"$TEST_ROOT/README.md")" == *"Codex CLI 0.144.6"* ]]
-    [[ "$(<"$TEST_ROOT/README.md")" == *"static scaffolding only"* ]]
 }
 
 @test "thin adapters pass for the real repository tree" {

@@ -568,15 +568,15 @@ tamper_cases() {
     ln -s f.txt "$OUT/source/link"
     verify
     [ "$status" -eq 2 ]
-    rm "$OUT/source/link"
+    rm -f "$OUT/source/link"
     ln "$OUT/source/f.txt" "$OUT/source/hard"
     verify
     [ "$status" -eq 2 ]
-    rm "$OUT/source/hard"
+    rm -f "$OUT/source/hard"
     mkfifo "$OUT/source/fifo"
     verify
     [ "$status" -eq 2 ]
-    rm "$OUT/source/fifo"
+    rm -f "$OUT/source/fifo"
     chmod a-w "$OUT/source"
     verify
     [ "$status" -eq 0 ]
@@ -713,7 +713,7 @@ tamper_cases() {
     ev_args "$WORK/ev-hard"
     ew prepare "${CODE_ARGS[@]}" --docs-only
     [ "$status" -eq 2 ]
-    rm "$WORK/ev-hard"
+    rm -f "$WORK/ev-hard"
     CODE_ARGS=("${cp_args[@]}")
     mkfifo "$WORK/ev-fifo"
     ev_args "$WORK/ev-fifo"

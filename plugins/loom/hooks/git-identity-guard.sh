@@ -31,6 +31,9 @@
 # wrong-typed tool_input.command fails closed through the fixed reason "Loom
 # hook input invalid for pre-tool-use." A missing tool_input.command (no Bash
 # target to evaluate) allows, matching the original ADR 0003 behavior exactly.
+# When LOOM_ROLE is unset and .cwd points inside a git repository without
+# .docs/spec or .docs/status, the hook passes through so non-Loom repositories
+# are not blocked by Loom identity rules.
 #
 # jq 1.6+ is a hard runtime floor (spec 10); there is deliberately no
 # grep/sed fallback for JSON parsing here — root/type validation both require
@@ -154,6 +157,17 @@ CMD=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null)
 # --- empty command → allow (nothing to evaluate; allow) ---
 if [ -z "$CMD" ]; then
     _loom_hook_allow
+fi
+
+# --- non-Loom repo pass-through (when .cwd is supplied and LOOM_ROLE is unset) ---
+if [ -z "${LOOM_ROLE:-}" ]; then
+    HOOK_CWD=$(printf '%s' "$INPUT" | jq -r 'if (.cwd | type) == "string" then .cwd else empty end' 2>/dev/null)
+    if [ -n "$HOOK_CWD" ] && [ -d "$HOOK_CWD" ]; then
+        REPO_ROOT=$(git -C "$HOOK_CWD" rev-parse --show-toplevel 2>/dev/null) || REPO_ROOT=""
+        if [ -n "$REPO_ROOT" ] && [ ! -d "$REPO_ROOT/.docs/spec" ] && [ ! -d "$REPO_ROOT/.docs/status" ]; then
+            _loom_hook_allow
+        fi
+    fi
 fi
 
 # --- git-word / env-var gate: only proceed for git-bearing commands ---

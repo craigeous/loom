@@ -13,11 +13,11 @@
 #   loom-resolve-helper claude <helper>
 #       Resolves via the client-injected CLAUDE_PLUGIN_ROOT: must be absolute,
 #       canonicalize to a physical directory whose .claude-plugin/plugin.json
-#       names "loom" 0.2.0.
+#       names "loom" with a valid SemVer version.
 #   loom-resolve-helper codex <absolute-skill-source-path> <helper>
 #       Resolves via the absolute source path of a loaded skills/<skill>/SKILL.md
 #       file: resolves the physical skill directory, ascends "../.." to the
-#       plugin root, and validates .codex-plugin/plugin.json names "loom" 0.2.0.
+#       plugin root, and validates .codex-plugin/plugin.json names "loom" with a valid SemVer version.
 #       Never reads CLAUDE_PLUGIN_ROOT, PLUGIN_ROOT, CODEX_HOME, or PATH.
 #
 # FAIL DIRECTION: fail-closed. Any parse/identity/containment ambiguity denies —
@@ -30,7 +30,6 @@
 set -u
 
 EXPECTED_NAME="loom"
-EXPECTED_VERSION="0.3.0"
 ALLOWED_HELPERS=(loom-coord loom-verify-identity loom-review loom-eval-workspace loom-doctor loom-profile)
 
 _usage() {
@@ -132,9 +131,9 @@ _validate_manifest() {
     version=$(jq -r '.version // empty' "$canon_manifest" 2>/dev/null) || _fail "manifest is not valid JSON: $relpath"
     [ "$name" = "$EXPECTED_NAME" ] || _fail "manifest name mismatch: $relpath"
     case "$version" in
-    "0.2.0" | "$EXPECTED_VERSION") ;;
-    *) _fail "manifest version mismatch: $relpath" ;;
+    *$'\n'*) _fail "manifest version mismatch: $relpath" ;;
     esac
+    printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$' || _fail "manifest version mismatch: $relpath"
 }
 
 # _resolve_helper_path <canonical-root> <helper-name> — prints canonical helper path

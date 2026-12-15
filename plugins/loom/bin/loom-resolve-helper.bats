@@ -191,10 +191,13 @@ resolve_env() {
 }
 
 @test "claude: wrong manifest version fails closed" {
-    make_root
-    printf '{"name":"loom","version":"9.9.9"}' >"$ROOT/.claude-plugin/plugin.json"
-    CLAUDE_PLUGIN_ROOT="$ROOT" resolve claude loom-coord
-    [ "$status" -eq 2 ]
+    local bad_ver
+    for bad_ver in "not-a-version" "" "0.3"; do
+        make_root
+        printf '{"name":"loom","version":"%s"}' "$bad_ver" >"$ROOT/.claude-plugin/plugin.json"
+        CLAUDE_PLUGIN_ROOT="$ROOT" resolve claude loom-coord
+        [ "$status" -eq 2 ]
+    done
 }
 
 @test "claude: malformed manifest JSON fails closed" {
@@ -317,10 +320,13 @@ resolve_env() {
 }
 
 @test "codex: manifest version mismatch fails closed" {
-    make_root
-    printf '{"name":"loom","version":"9.9.9"}' >"$ROOT/.codex-plugin/plugin.json"
-    resolve codex "$SKILL" loom-coord
-    [ "$status" -eq 2 ]
+    local bad_ver
+    for bad_ver in "not-a-version" "" "0.3"; do
+        make_root
+        printf '{"name":"loom","version":"%s"}' "$bad_ver" >"$ROOT/.codex-plugin/plugin.json"
+        resolve codex "$SKILL" loom-coord
+        [ "$status" -eq 2 ]
+    done
 }
 
 @test "codex: missing manifest fails closed" {
@@ -456,6 +462,37 @@ resolve_env() {
     chmod +x "$ROOT/plugins/loom/bin/loom-coord"
     resolve antigravity "$ROOT/.agents/skills/loom-run/SKILL.md" loom-coord
     [ "$status" -eq 2 ]
+}
+
+@test "semver: claude, codex, and antigravity accept 0.3.0, 0.4.0, and prerelease SemVer versions" {
+    local ver
+    for ver in "0.3.0" "0.4.0" "1.0.0-rc.1"; do
+        make_root
+        printf '{"name":"loom","version":"%s"}' "$ver" >"$ROOT/.claude-plugin/plugin.json"
+        printf '{"name":"loom","version":"%s"}' "$ver" >"$ROOT/.codex-plugin/plugin.json"
+        CLAUDE_PLUGIN_ROOT="$ROOT" resolve claude loom-coord
+        [ "$status" -eq 0 ]
+        [ "$output" = "$ROOT/bin/loom-coord" ]
+        resolve codex "$SKILL" loom-coord
+        [ "$status" -eq 0 ]
+        [ "$output" = "$ROOT/bin/loom-coord" ]
+        resolve antigravity "$SKILL" loom-coord
+        [ "$status" -eq 0 ]
+        [ "$output" = "$ROOT/bin/loom-coord" ]
+    done
+
+    ROOT="$(mktemp -d)"
+    ROOT="$(CDPATH='' cd -- "$ROOT" && pwd -P)"
+    mkdir -p "$ROOT/.agents/skills/loom-run" "$ROOT/plugins/loom/.claude-plugin" "$ROOT/plugins/loom/.codex-plugin" "$ROOT/plugins/loom/skills/loom-run" "$ROOT/plugins/loom/bin"
+    printf '{"name":"loom","version":"0.4.0"}' >"$ROOT/plugins/loom/.claude-plugin/plugin.json"
+    printf '{"name":"loom","version":"1.0.0-rc.1"}' >"$ROOT/plugins/loom/.codex-plugin/plugin.json"
+    printf -- '---\nname: loom-run\ndescription: x\n---\nbody\n' >"$ROOT/.agents/skills/loom-run/SKILL.md"
+    printf -- '---\nname: loom-run\ndescription: x\n---\nbody\n' >"$ROOT/plugins/loom/skills/loom-run/SKILL.md"
+    printf '#!/usr/bin/env bash\necho hi\n' >"$ROOT/plugins/loom/bin/loom-coord"
+    chmod +x "$ROOT/plugins/loom/bin/loom-coord"
+    resolve antigravity "$ROOT/.agents/skills/loom-run/SKILL.md" loom-coord
+    [ "$status" -eq 0 ]
+    [ "$output" = "$ROOT/plugins/loom/bin/loom-coord" ]
 }
 
 # ---------------------------------------------------------------------------

@@ -7,12 +7,15 @@
 #                              (which permits scripts/check only)
 #   plan-/code-evaluator    -> git history/checkout mutation
 #   any non-orchestrator role -> any bare word hc
-# LOOM_ROLE unset or empty fails open. Defense in depth against agent drift, not
-# a security boundary. Command words are inspected after the same Stage A/B/C
-# de-quote transform as git-identity-guard.sh, so arguments never match.
+# When LOOM_ROLE is unset or empty, the hook fails open immediately before
+# root/JSON validation so non-Loom sessions are never blocked. Defense in depth
+# against agent drift, not a security boundary. Command words are inspected after
+# the same Stage A/B/C de-quote transform as git-identity-guard.sh, so arguments
+# never match.
 #
 # WIRE: identical root validation and client envelopes to git-identity-guard.sh
-# (spec 08, spec 10). Invalid root/JSON/command type fails closed.
+# (spec 08, spec 10). When LOOM_ROLE is set, invalid root/JSON/command type fails
+# closed.
 
 EVENT="pre-tool-use"
 INVALID_REASON="Loom hook input invalid for ${EVENT}."
@@ -106,6 +109,10 @@ _loom_hook_block() {
     esac
 }
 
+# Unset/empty role: fail open immediately before root/JSON validation so
+# non-Loom sessions are never blocked by hook plumbing.
+[ -n "${LOOM_ROLE:-}" ] || _loom_hook_allow
+
 CLIENT=$(_loom_hook_select_client) || _loom_hook_block "claude" "$INVALID_REASON"
 
 INPUT=$(cat)
@@ -122,9 +129,6 @@ esac
 
 CMD=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null)
 [ -n "$CMD" ] || _loom_hook_allow
-
-# Unset/empty role: fail open.
-[ -n "${LOOM_ROLE:-}" ] || _loom_hook_allow
 
 # hc is orchestrator-only (ADR 0031 §4). Deny-by-default: scan the raw command,
 # never STRIPPED, so quoting, sh -c, eval and wrappers cannot hide the word.
