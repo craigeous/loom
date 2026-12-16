@@ -265,6 +265,12 @@ git worktree prune                     # run periodically (e.g. before a new wav
 Stale worktrees consume disk and may leave stale `index.lock` files. Remove every
 worktree immediately after its slice is merged.
 
+Under the provisional squash landing policy (ADR 0028), slice-branch heads are
+not ancestors of `main`. Before deleting a slice branch or worktree, prove
+integration against the freshly fetched remote with `loom-land --verify-integrated`
+(verifies receipt binding and checked-tree equivalence without checking slice-head
+ancestry), and fail closed without deleting if proof is unavailable.
+
 **Multi-session (owner opt-in) — additional steps:**
 
 - **Periodic stale sweep** (before launching a new wave of slices):

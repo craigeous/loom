@@ -1,19 +1,27 @@
 #!/usr/bin/env bash
 # loom-land — remote-direct integration candidate construction and publication
-# (ADR 0020). Builds a disposable candidate from the fetched remote target plus one
-# slice head, gates it, and (publication mode) pushes it without force, verifies the
-# remote independently, writes a receipt, then releases the claim.
+# (ADR 0020, ADR 0028). Builds a disposable candidate from the fetched remote
+# target plus one slice head (default single-commit squash), gates it, and
+# (publication mode) pushes it without force, verifies the remote independently,
+# writes a tree-bound receipt, then releases the claim.
 #
 # Usage (absolute path only):
 #   loom-land --repo <path> --remote <name> --target-ref refs/heads/<b> \
 #       --mode remote-direct --slice <id> --session <sid> --head <sha> \
-#       [--gate <cmd>] [--finalize <cmd>] [--evidence <file>] [--candidate-only]
+#       [--history squash|granular] [--message <msg>] \
+#       [--gate <cmd>] [--finalize <cmd>] [--evidence <file>] \
+#       [--candidate-only | --verify-integrated]
 #
+# --history defaults to squash (one sole-parent commit onto fetched base,
+#   author-neutral message; ADR 0028). Use granular for merge + finalize commits.
+# --message sets the author-neutral squash commit message (default "Land slice <id>").
+# --verify-integrated proves read-only ADR 0028 §5 integration for cleanup via
+#   receipt binding and checked-tree equivalence without relying on slice-head ancestry.
 # --evidence is required for publication: loom-evidence/v1 JSON with schema,
-# candidateSha, gate, gateEvidenceSha256, reviewEvidenceSha256 (hashes are opaque).
-# --finalize runs in the candidate worktree after the merge (env LOOM_SLICE, LOOM_BASE,
-#   LOOM_SLICE_HEAD) and is committed as one deterministic commit; it is required when the
-#   slice plan at the slice head says 'Status: Ready to Publish'.
+#   candidateSha, gate, gateEvidenceSha256, reviewEvidenceSha256 (hashes are opaque).
+# --finalize runs in the candidate worktree (env LOOM_SLICE, LOOM_BASE,
+#   LOOM_SLICE_HEAD); it is required when the slice plan at the slice head says
+#   'Status: Ready to Publish'.
 # State: <git-dir>/loom/session-<sid>/{candidate,candidate-manifest,publication-receipt}.json
 # Exit codes: 0 verified success, 1 usage/input error, 3 contention, conflict,
 #   retry exhaustion or target moved (fresh review evidence needed), 5 ownership
@@ -48,6 +56,7 @@ safe_id() {
 
 REPO="" REMOTE="" TARGET_REF="" MODE="" SLICE="" SID="" HEAD_REV="" EVIDENCE=""
 GATE="scripts/check" FINALIZE="" CAND_ONLY=0
+HISTORY="squash" COMMIT_MSG="" COMMIT_MSG_SET=0 VERIFY_INTEGRATED=0 WT_TOUCHED=0
 while [ $# -gt 0 ]; do
     case "$1" in
     --candidate-only)
@@ -55,7 +64,12 @@ while [ $# -gt 0 ]; do
         shift
         continue
         ;;
-    --repo | --remote | --target-ref | --mode | --slice | --session | --head | --gate | --finalize | --evidence)
+    --verify-integrated)
+        VERIFY_INTEGRATED=1
+        shift
+        continue
+        ;;
+    --repo | --remote | --target-ref | --mode | --slice | --session | --head | --gate | --finalize | --evidence | --history | --message)
         [ $# -ge 2 ] || die 1 "$1 requires a value"
         case "$1" in
         --repo) REPO="$2" ;;
@@ -68,6 +82,11 @@ while [ $# -gt 0 ]; do
         --gate) GATE="$2" ;;
         --finalize) FINALIZE="$2" ;;
         --evidence) EVIDENCE="$2" ;;
+        --history) HISTORY="$2" ;;
+        --message)
+            COMMIT_MSG="$2"
+            COMMIT_MSG_SET=1
+            ;;
         esac
         shift 2
         ;;
@@ -78,7 +97,33 @@ done
 # --- readiness checks: all before any mutation -------------------------------
 [ -n "$REPO" ] && [ -n "$REMOTE" ] && [ -n "$TARGET_REF" ] && [ -n "$SLICE" ] &&
     [ -n "$SID" ] && [ -n "$HEAD_REV" ] || die 1 "missing required argument (see header for usage)"
-[ "$MODE" = "remote-direct" ] || die 1 "unsupported mode: '$MODE' (only remote-direct)"
+if [ "$CAND_ONLY" = 1 ] && [ "$VERIFY_INTEGRATED" = 1 ]; then
+    die 1 "--candidate-only and --verify-integrated are mutually exclusive"
+fi
+case "$MODE" in
+remote-direct) ;;
+pr-per-slice | merge-queue)
+    die 1 "mode '$MODE' cannot prove the ADR 0028 landing contract in loom-land; failing closed without switching modes"
+    ;;
+*)
+    die 1 "unsupported mode: '$MODE' (only remote-direct)"
+    ;;
+esac
+case "$HISTORY" in
+squash | granular) ;;
+*) die 1 "invalid --history: '$HISTORY' (expected squash or granular)" ;;
+esac
+if [ "$COMMIT_MSG_SET" = 1 ]; then
+    [ -n "$COMMIT_MSG" ] || die 1 "--message must be nonempty"
+    if printf '%s\n' "$COMMIT_MSG" | grep -qiE '^[[:space:]]*(co-authored-by:|signed-off-by:.*(claude|codex|openai|anthropic|gemini|antigravity|bot))'; then
+        die 1 "--message must be author-neutral (no Co-Authored-By or AI attribution)"
+    fi
+fi
+if [ "$HISTORY" = "squash" ]; then
+    SQUASH_MSG="${COMMIT_MSG:-Land slice $SLICE}"
+else
+    SQUASH_MSG=""
+fi
 case "$TARGET_REF" in refs/heads/?*) ;; *) die 1 "--target-ref must be a full refs/heads/ ref" ;; esac
 git check-ref-format "$TARGET_REF" || die 1 "invalid --target-ref"
 safe_id "$SLICE" || die 1 "invalid --slice"
@@ -93,15 +138,17 @@ HEAD_SHA=$(git -C "$REPO" rev-parse --verify --quiet "$HEAD_REV^{commit}") || di
 # managed: it must be Ready to Publish and a finalizer must be supplied.
 PLAN=".docs/slice-plans/$SLICE.md"
 MANAGED=0
-if PLAN_TXT=$(git -C "$REPO" show "$HEAD_SHA:$PLAN" 2>/dev/null); then
-    MANAGED=1
-    printf '%s\n' "$PLAN_TXT" | grep -q '^Status: Ready to Publish[[:space:]]*$' ||
-        die 1 "$PLAN at $HEAD_SHA is not 'Status: Ready to Publish'"
-    [ -n "$FINALIZE" ] || die 1 "managed slice $SLICE requires --finalize"
+if [ "$VERIFY_INTEGRATED" = 0 ]; then
+    if PLAN_TXT=$(git -C "$REPO" show "$HEAD_SHA:$PLAN" 2>/dev/null); then
+        MANAGED=1
+        printf '%s\n' "$PLAN_TXT" | grep -q '^Status: Ready to Publish[[:space:]]*$' ||
+            die 1 "$PLAN at $HEAD_SHA is not 'Status: Ready to Publish'"
+        [ -n "$FINALIZE" ] || die 1 "managed slice $SLICE requires --finalize"
+    fi
 fi
 
 EV_SHA="" EV_GH="" EV_RH=""
-if [ "$CAND_ONLY" = 0 ]; then
+if [ "$CAND_ONLY" = 0 ] && [ "$VERIFY_INTEGRATED" = 0 ]; then
     [ -n "$EVIDENCE" ] && [ -f "$EVIDENCE" ] || die 1 "publication requires --evidence <file>"
     jq -e --arg g "$GATE" '.schema == "loom-evidence/v1"
         and (.candidateSha | type == "string" and test("^[0-9a-f]{40}$"))
@@ -122,7 +169,7 @@ WT="$GITDIR/loom/land-$SID/wt"
 BR="loom-land/$SID-$SLICE"
 CAND_REF="refs/loom/land/$SID/candidate"
 TGT_REF="refs/loom/land/$SID/target"
-LOCKED=0 CAND="" BASE="" INIT_BASE="" CLAIM=0 TIP=""
+LOCKED=0 CAND="" CAND_TREE="" BASE="" INIT_BASE="" CLAIM=0 TIP=""
 # Fetch, recovery and verification all inspect the exact push destination.
 PUSH_DEST=$(git -C "$REPO" config --get "remote.$REMOTE.pushurl" 2>/dev/null || git -C "$REPO" config --get "remote.$REMOTE.url" 2>/dev/null || printf '%s' "$REMOTE")
 
@@ -131,11 +178,13 @@ coord() { (cd "$REPO" && "$COORD" "$@"); }
 # receipt_matches <jq expr> <expected> — the existing receipt binds the expected values
 receipt_matches() { [ -f "$RECEIPT" ] && [ "$(jq -r "$1" "$RECEIPT" 2>/dev/null || true)" = "$2" ]; }
 
-claims=$(coord list-claims) || die 10 "cannot list claims"
-if printf '%s\n' "$claims" | awk -F'\t' -v s="$SLICE" -v c="$SID" '$1 == s && $2 == c { f = 1 } END { exit !f }'; then
-    CLAIM=1
-elif [ "$CAND_ONLY" = 1 ] || ! receipt_matches '[.slice,.session] | join("|")' "$SLICE|$SID"; then
-    die 5 "session $SID does not hold the claim for $SLICE"
+if [ "$VERIFY_INTEGRATED" = 0 ]; then
+    claims=$(coord list-claims) || die 10 "cannot list claims"
+    if printf '%s\n' "$claims" | awk -F'\t' -v s="$SLICE" -v c="$SID" '$1 == s && $2 == c { f = 1 } END { exit !f }'; then
+        CLAIM=1
+    elif [ "$CAND_ONLY" = 1 ] || ! receipt_matches '[.slice,.session] | join("|")' "$SLICE|$SID"; then
+        die 5 "session $SID does not hold the claim for $SLICE"
+    fi
 fi
 
 cleanup_wt() {
@@ -150,7 +199,7 @@ release_lock() {
         LOCKED=0
     fi
 }
-trap 'rc=$?; trap - EXIT; release_lock; cleanup_wt; exit $rc' EXIT
+trap 'rc=$?; trap - EXIT; release_lock; if [ "$WT_TOUCHED" = 1 ]; then cleanup_wt; fi; exit $rc' EXIT
 
 # lock_ok [rc] — require a still-held publish lock before a protected mutation
 lock_ok() { coord lock-verify --session "$SID" >/dev/null 2>&1 || die "${1:-5}" "publish lock lost or not held"; }
@@ -183,9 +232,13 @@ set_attempt() { # set_attempt true|false — record whether a publication attemp
 # receipt_valid — the existing receipt binds every publication input of this run
 receipt_valid() {
     [ -f "$RECEIPT" ] && jq -e --arg sl "$SLICE" --arg se "$SID" --arg re "$REMOTE" --arg tr "$TARGET_REF" \
-        --arg mo "$MODE" --arg ca "$CAND" --arg sh "$HEAD_SHA" --arg gh "$EV_GH" --arg rh "$EV_RH" \
+        --arg mo "$MODE" --arg hi "$HISTORY" --arg ca "$CAND" --arg ct "$CAND_TREE" \
+        --arg sh "$HEAD_SHA" --arg gh "$EV_GH" --arg rh "$EV_RH" \
         '.schema == "loom-receipt/v1" and .slice == $sl and .session == $se and .remote == $re
-         and .targetRef == $tr and .mode == $mo and .candidateSha == $ca and .sliceHead == $sh
+         and .targetRef == $tr and .mode == $mo and ((.history // "granular") == $hi)
+         and .candidateSha == $ca
+         and (if $hi == "squash" then .candidateTree == $ct else true end)
+         and .sliceHead == $sh
          and .gateEvidenceSha256 == $gh and .reviewEvidenceSha256 == $rh' "$RECEIPT" >/dev/null 2>&1
 }
 state_get() { [ -f "$STATE" ] && jq -r "($1) // empty" "$STATE" 2>/dev/null || true; }
@@ -195,17 +248,87 @@ fetch_target() {
     BASE=$(git -C "$REPO" rev-parse --verify --quiet "$TGT_REF^{commit}") || die 10 "cannot resolve fetched target"
 }
 
+verify_integrated() {
+    local r_cand r_base r_res r_tree r_rtree r_hist actual_tree actual_rtree parents rc
+    [ -f "$RECEIPT" ] || die 1 "cannot verify integration: missing receipt $RECEIPT"
+    jq -e --arg sl "$SLICE" --arg se "$SID" --arg re "$REMOTE" --arg tr "$TARGET_REF" \
+        --arg mo "$MODE" --arg sh "$HEAD_SHA" --arg hi "$HISTORY" \
+        '.schema == "loom-receipt/v1" and .slice == $sl and .session == $se and .remote == $re
+         and .targetRef == $tr and .mode == $mo and .sliceHead == $sh
+         and ((.history // "granular") == $hi)
+         and (.candidateSha | type == "string" and test("^[0-9a-f]{40}$"))
+         and (.finalBase | type == "string" and test("^[0-9a-f]{40}$"))
+         and (.resultSha | type == "string" and test("^[0-9a-f]{40}$"))' \
+        "$RECEIPT" >/dev/null 2>&1 || die 1 "receipt does not bind slice $SLICE head $HEAD_SHA ($HISTORY)"
+
+    r_cand=$(jq -r .candidateSha "$RECEIPT")
+    r_base=$(jq -r .finalBase "$RECEIPT")
+    r_res=$(jq -r .resultSha "$RECEIPT")
+    r_tree=$(jq -r '.candidateTree // empty' "$RECEIPT")
+    r_rtree=$(jq -r '.resultTree // empty' "$RECEIPT")
+    r_hist=$(jq -r '.history // "granular"' "$RECEIPT")
+
+    fetch_target
+
+    git -C "$REPO" rev-parse --verify --quiet "$r_cand^{commit}" >/dev/null 2>&1 ||
+        die 10 "verified candidate $r_cand is missing in repository"
+    rc=0
+    git -C "$REPO" merge-base --is-ancestor "$r_cand" "$TGT_REF" >/dev/null 2>&1 || rc=$?
+    [ "$rc" = 0 ] || die 10 "verified candidate $r_cand is not contained in remote $REMOTE $TARGET_REF"
+
+    git -C "$REPO" rev-parse --verify --quiet "$r_res^{commit}" >/dev/null 2>&1 ||
+        die 10 "receipt result $r_res is missing in repository"
+    rc=0
+    git -C "$REPO" merge-base --is-ancestor "$r_cand" "$r_res" >/dev/null 2>&1 || rc=$?
+    [ "$rc" = 0 ] || die 10 "receipt result $r_res does not contain candidate $r_cand"
+    rc=0
+    git -C "$REPO" merge-base --is-ancestor "$r_res" "$TGT_REF" >/dev/null 2>&1 || rc=$?
+    [ "$rc" = 0 ] || die 10 "receipt result $r_res is not verified in remote $REMOTE $TARGET_REF"
+
+    if [ "$r_hist" = "squash" ]; then
+        printf '%s\n' "$r_tree" | grep -Eq '^[0-9a-f]{40}$' ||
+            die 10 "receipt missing valid candidateTree for squash candidate $r_cand"
+        actual_tree=$(git -C "$REPO" rev-parse --verify --quiet "$r_cand^{tree}" || true)
+        [ -n "$actual_tree" ] && [ "$actual_tree" = "$r_tree" ] ||
+            die 10 "checked-tree mismatch for candidate $r_cand"
+        parents=$(git -C "$REPO" rev-list --parents -n 1 "$r_cand" 2>/dev/null || true)
+        [ "$parents" = "$r_cand $r_base" ] ||
+            die 10 "candidate $r_cand does not have sole parent $r_base"
+        actual_rtree=$(git -C "$REPO" rev-parse --verify --quiet "$r_res^{tree}" || true)
+        if [ "$r_res" = "$r_cand" ]; then
+            [ "$actual_rtree" = "$r_tree" ] || die 10 "checked-tree mismatch for result $r_res"
+        fi
+        if [ -n "$r_rtree" ]; then
+            [ -n "$actual_rtree" ] && [ "$actual_rtree" = "$r_rtree" ] ||
+                die 10 "checked-tree mismatch for result $r_res"
+        fi
+        printf 'integrated %s %s\n' "$r_cand" "$r_tree"
+        exit 0
+    fi
+
+    if [ -n "$r_tree" ]; then
+        actual_tree=$(git -C "$REPO" rev-parse --verify --quiet "$r_cand^{tree}" || true)
+        [ -n "$actual_tree" ] && [ "$actual_tree" = "$r_tree" ] ||
+            die 10 "checked-tree mismatch for candidate $r_cand"
+        printf 'integrated %s %s\n' "$r_cand" "$r_tree"
+    else
+        printf 'integrated %s\n' "$r_cand"
+    fi
+    exit 0
+}
+
 write_state() {
     mkdir -p "$SDIR" 2>/dev/null || die 10 "cannot create session directory"
     atomic_jq "$STATE" --arg sl "$SLICE" --arg se "$SID" --arg re "$REMOTE" --arg tr "$TARGET_REF" \
-        --arg mo "$MODE" --arg sh "$HEAD_SHA" --arg ba "$BASE" --arg ca "$CAND" --arg ga "$GATE" \
-        --arg fz "$FINALIZE" --arg gh "$EV_GH" --arg rh "$EV_RH" \
+        --arg mo "$MODE" --arg hi "$HISTORY" --arg sh "$HEAD_SHA" --arg ba "$BASE" \
+        --arg ca "$CAND" --arg ct "$CAND_TREE" --arg ga "$GATE" \
+        --arg fz "$FINALIZE" --arg ms "$SQUASH_MSG" --arg gh "$EV_GH" --arg rh "$EV_RH" \
         '{schema: "loom-candidate/v1", slice: $sl, session: $se, remote: $re, targetRef: $tr, mode: $mo,
-          sliceHead: $sh, baseCommit: $ba, candidateSha: $ca, gate: $ga, finalize: $fz,
-          gateEvidenceSha256: $gh, reviewEvidenceSha256: $rh}'
+          history: $hi, sliceHead: $sh, baseCommit: $ba, candidateSha: $ca, candidateTree: $ct,
+          gate: $ga, finalize: $fz, message: $ms, gateEvidenceSha256: $gh, reviewEvidenceSha256: $rh}'
 }
 
-# deterministic_identity — merge and finalization commits take identity and dates from the
+# deterministic_identity — candidate and finalization commits take identity and dates from the
 # slice head, so identical inputs yield an identical candidate SHA on any host at any time.
 deterministic_identity() {
     local v
@@ -215,18 +338,8 @@ deterministic_identity() {
     export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_COMMITTER_DATE
 }
 
-# finalize_candidate — run the caller's finalizer in the candidate worktree, commit its
-# output as one commit, and (managed slice) verify the finalization artifact set.
-finalize_candidate() {
+verify_managed_finalization() {
     local p
-    if [ -n "$FINALIZE" ]; then
-        (cd "$WT" && LOOM_SLICE="$SLICE" LOOM_BASE="$BASE" LOOM_SLICE_HEAD="$HEAD_SHA" bash -c "$FINALIZE") >&2 ||
-            die 10 "finalize failed (state, claim and remote untouched)"
-        if [ -n "$(git -C "$WT" status --porcelain)" ]; then
-            { git -C "$WT" add -A && git -C "$WT" commit -q -m "Finalize slice $SLICE"; } >&2 ||
-                die 10 "cannot commit finalization"
-        fi
-    fi
     [ "$MANAGED" = 1 ] || return 0
     [ ! -e "$WT/$PLAN" ] || die 1 "finalization incomplete: $PLAN still present"
     [ -f "$WT/.docs/slice-plans/archive/$SLICE.md" ] || die 1 "finalization incomplete: archive/$SLICE.md missing"
@@ -238,44 +351,94 @@ finalize_candidate() {
     return 0
 }
 
+# finalize_candidate — run the caller's finalizer in the candidate worktree, commit its
+# output as one commit (granular mode), and (managed slice) verify the finalization artifact set.
+finalize_candidate() {
+    if [ -n "$FINALIZE" ]; then
+        (cd "$WT" && LOOM_SLICE="$SLICE" LOOM_BASE="$BASE" LOOM_SLICE_HEAD="$HEAD_SHA" bash -c "$FINALIZE") >&2 ||
+            die 10 "finalize failed (state, claim and remote untouched)"
+        if [ -n "$(git -C "$WT" status --porcelain)" ]; then
+            { git -C "$WT" add -A && git -C "$WT" commit -q -m "Finalize slice $SLICE"; } >&2 ||
+                die 10 "cannot commit finalization"
+        fi
+    fi
+    verify_managed_finalization
+}
+
 # build — construct (or reuse) the candidate on $BASE in a disposable worktree,
-# gate it, and record candidate state. Sets CAND.
+# gate it, and record candidate state. Sets CAND and CAND_TREE.
 build() {
-    local prev
+    local prev reuse_ok parents
+    WT_TOUCHED=1
     cleanup_wt
     prev=$(state_get .candidateSha)
     mkdir -p "$(dirname "$WT")" || die 10 "cannot create candidate worktree directory"
     deterministic_identity
+    reuse_ok=0
     if [ -n "$prev" ] && [ "$(git -C "$REPO" rev-parse --verify --quiet "$CAND_REF" || true)" = "$prev" ] &&
-        [ "$(state_get '[.slice,.session,.remote,.targetRef,.mode,.sliceHead,.baseCommit,.finalize] | join("|")')" = "$SLICE|$SID|$REMOTE|$TARGET_REF|$MODE|$HEAD_SHA|$BASE|$FINALIZE" ]; then
+        [ "$(state_get '[.slice,.session,.remote,.targetRef,.mode,.sliceHead,.baseCommit,.finalize,(.history // "granular"),(.message // "")] | join("|")')" = "$SLICE|$SID|$REMOTE|$TARGET_REF|$MODE|$HEAD_SHA|$BASE|$FINALIZE|$HISTORY|$SQUASH_MSG" ]; then
+        reuse_ok=1
+        if [ "$HISTORY" = "squash" ]; then
+            parents=$(git -C "$REPO" rev-list --parents -n 1 "$prev" 2>/dev/null || true)
+            [ "$parents" = "$prev $BASE" ] || reuse_ok=0
+        fi
+    fi
+    if [ "$reuse_ok" = 1 ]; then
         git -C "$REPO" worktree add -q -b "$BR" "$WT" "$prev" >&2 || die 10 "cannot create candidate worktree"
     else
         git -C "$REPO" worktree add -q -b "$BR" "$WT" "$BASE" >&2 || die 10 "cannot create candidate worktree"
-        if ! git -C "$WT" merge -q --no-ff -m "Integrate slice $SLICE" "$HEAD_SHA" >&2; then
-            git -C "$WT" merge --abort >/dev/null 2>&1 || true
-            die 3 "merge conflict integrating $HEAD_SHA onto $BASE"
+        if [ "$HISTORY" = "squash" ]; then
+            if ! git -C "$WT" merge -q --squash "$HEAD_SHA" >&2; then
+                git -C "$WT" reset --hard -q HEAD >/dev/null 2>&1 || true
+                die 3 "merge conflict integrating $HEAD_SHA onto $BASE"
+            fi
+            if [ -n "$FINALIZE" ]; then
+                (cd "$WT" && LOOM_SLICE="$SLICE" LOOM_BASE="$BASE" LOOM_SLICE_HEAD="$HEAD_SHA" bash -c "$FINALIZE") >&2 ||
+                    die 10 "finalize failed (state, claim and remote untouched)"
+            fi
+            git -C "$WT" add -A >&2 || die 10 "cannot stage squashed candidate"
+            if git -C "$WT" diff --cached --quiet; then
+                die 1 "nothing to integrate: candidate tree matches base $BASE"
+            fi
+            git -C "$WT" commit -q -m "$SQUASH_MSG" >&2 || die 10 "cannot commit squashed candidate"
+            CAND=$(git -C "$WT" rev-parse HEAD) || die 10 "cannot resolve candidate"
+            parents=$(git -C "$WT" rev-list --parents -n 1 "$CAND" 2>/dev/null || true)
+            [ "$parents" = "$CAND $BASE" ] || die 10 "squash candidate $CAND does not have sole parent $BASE"
+            verify_managed_finalization
+        else
+            if ! git -C "$WT" merge -q --no-ff -m "Integrate slice $SLICE" "$HEAD_SHA" >&2; then
+                git -C "$WT" merge --abort >/dev/null 2>&1 || true
+                die 3 "merge conflict integrating $HEAD_SHA onto $BASE"
+            fi
+            finalize_candidate
         fi
-        finalize_candidate
     fi
     CAND=$(git -C "$WT" rev-parse HEAD) || die 10 "cannot resolve candidate"
+    CAND_TREE=$(git -C "$WT" rev-parse "$CAND^{tree}") || die 10 "cannot resolve candidate tree"
     git -C "$REPO" update-ref "$CAND_REF" "$CAND" || die 10 "cannot record candidate ref"
     write_state
     # The manifest is untracked recovery state: it never enters the candidate tree.
     atomic_jq "$SDIR/candidate-manifest.json" --arg sl "$SLICE" --arg se "$SID" --arg re "$REMOTE" \
-        --arg tr "$TARGET_REF" --arg mo "$MODE" --arg sh "$HEAD_SHA" --arg ba "$BASE" \
-        '{slice: $sl, session: $se, remote: $re, targetRef: $tr, mode: $mo, sliceHead: $sh, baseCommit: $ba}'
+        --arg tr "$TARGET_REF" --arg mo "$MODE" --arg hi "$HISTORY" --arg sh "$HEAD_SHA" \
+        --arg ba "$BASE" --arg ct "$CAND_TREE" \
+        '{slice: $sl, session: $se, remote: $re, targetRef: $tr, mode: $mo, history: $hi,
+          sliceHead: $sh, baseCommit: $ba, candidateTree: $ct}'
     (cd "$WT" && bash -c "$GATE") >&2 || die 10 "gate failed for candidate $CAND (state preserved)"
     [ -z "$(git -C "$WT" status --porcelain)" ] && [ "$(git -C "$WT" rev-parse HEAD)" = "$CAND" ] ||
         die 10 "candidate $CAND was dirtied or changed by the gate"
 }
 
 write_receipt() { # write_receipt <push outcome> <verification outcome> <result sha>
+    local rtree
+    rtree=$(git -C "$REPO" rev-parse --verify --quiet "$3^{tree}") || die 10 "cannot resolve result tree for $3"
     atomic_jq "$RECEIPT" --arg sl "$SLICE" --arg se "$SID" --arg re "$REMOTE" --arg tr "$TARGET_REF" \
-        --arg mo "$MODE" --arg sh "$HEAD_SHA" --arg ib "$INIT_BASE" --arg fb "$BASE" --arg ca "$CAND" \
-        --arg rs "$3" --arg ga "$GATE" --arg gh "$EV_GH" --arg rh "$EV_RH" --arg v "$VERSION" \
+        --arg mo "$MODE" --arg hi "$HISTORY" --arg sh "$HEAD_SHA" --arg ib "$INIT_BASE" \
+        --arg fb "$BASE" --arg ca "$CAND" --arg ct "$CAND_TREE" --arg rs "$3" --arg rt "$rtree" \
+        --arg ga "$GATE" --arg gh "$EV_GH" --arg rh "$EV_RH" --arg v "$VERSION" \
         --arg po "$1" --arg vo "$2" \
         '{schema: "loom-receipt/v1", helper: $v, slice: $sl, session: $se, remote: $re, targetRef: $tr,
-          mode: $mo, sliceHead: $sh, initialBase: $ib, finalBase: $fb, candidateSha: $ca, resultSha: $rs,
+          mode: $mo, history: $hi, sliceHead: $sh, initialBase: $ib, finalBase: $fb,
+          candidateSha: $ca, candidateTree: $ct, resultSha: $rs, resultTree: $rt,
           gate: $ga, gateEvidenceSha256: $gh, reviewEvidenceSha256: $rh, push: $po, verification: $vo}'
 }
 
@@ -299,6 +462,9 @@ finish() {
 }
 
 # --- main ----------------------------------------------------------------
+if [ "$VERIFY_INTEGRATED" = 1 ]; then
+    verify_integrated
+fi
 mkdir -p "$SDIR" 2>/dev/null || die 10 "cannot create session directory"
 fetch_target
 INIT_BASE="$BASE"
@@ -306,24 +472,33 @@ PREV_CAND=$(state_get .candidateSha)
 
 # Recovery: a recorded candidate for these inputs is already contained in the remote target.
 if [ "$CAND_ONLY" = 0 ] && [ -n "$PREV_CAND" ] && [ "$PREV_CAND" = "$EV_SHA" ] &&
-    [ "$(state_get '[.slice,.session,.remote,.targetRef,.sliceHead] | join("|")')" = "$SLICE|$SID|$REMOTE|$TARGET_REF|$HEAD_SHA" ] &&
+    [ "$(state_get '[.slice,.session,.remote,.targetRef,.sliceHead,(.history // "granular")] | join("|")')" = "$SLICE|$SID|$REMOTE|$TARGET_REF|$HEAD_SHA|$HISTORY" ] &&
     git -C "$REPO" merge-base --is-ancestor "$PREV_CAND" "$TGT_REF" 2>/dev/null; then
-    log "candidate $PREV_CAND already contained in $REMOTE $TARGET_REF; completing without republishing"
-    CAND="$PREV_CAND"
-    if ! receipt_valid; then
-        [ "$CLAIM" = 1 ] || die 5 "no receipt for $SLICE candidate $CAND and session $SID does not hold the claim"
-        acquire_lock
-        lock_ok 10
-        fetch_target # refresh remote truth under the lock; the receipt records the observed target
-        git -C "$REPO" merge-base --is-ancestor "$CAND" "$TGT_REF" 2>/dev/null ||
-            die 10 "candidate $CAND no longer contained in $REMOTE $TARGET_REF; owner action required"
-        TIP="$BASE"
-        BASE=$(state_get .baseCommit)
-        INIT_BASE="$BASE"
-        write_receipt recovered contained "$TIP"
-        lock_ok 10
+    CAND_TREE=$(git -C "$REPO" rev-parse --verify --quiet "$PREV_CAND^{tree}" || true)
+    PREV_TREE=$(state_get .candidateTree)
+    RECOVER_OK=1
+    if [ "$HISTORY" = "squash" ]; then
+        [ -n "$CAND_TREE" ] && [ -n "$PREV_TREE" ] && [ "$CAND_TREE" = "$PREV_TREE" ] || RECOVER_OK=0
+        [ "$(git -C "$REPO" rev-list --parents -n 1 "$PREV_CAND" 2>/dev/null || true)" = "$PREV_CAND $(state_get .baseCommit)" ] || RECOVER_OK=0
     fi
-    finish
+    if [ "$RECOVER_OK" = 1 ]; then
+        log "candidate $PREV_CAND already contained in $REMOTE $TARGET_REF; completing without republishing"
+        CAND="$PREV_CAND"
+        if ! receipt_valid; then
+            [ "$CLAIM" = 1 ] || die 5 "no receipt for $SLICE candidate $CAND and session $SID does not hold the claim"
+            acquire_lock
+            lock_ok 10
+            fetch_target # refresh remote truth under the lock; the receipt records the observed target
+            git -C "$REPO" merge-base --is-ancestor "$CAND" "$TGT_REF" 2>/dev/null ||
+                die 10 "candidate $CAND no longer contained in $REMOTE $TARGET_REF; owner action required"
+            TIP="$BASE"
+            BASE=$(state_get .baseCommit)
+            INIT_BASE="$BASE"
+            write_receipt recovered contained "$TIP"
+            lock_ok 10
+        fi
+        finish
+    fi
 fi
 # An earlier publication attempt whose outcome is unknown must not be overwritten.
 if [ -n "$PREV_CAND" ] && [ "$(state_get .publishAttempt)" = true ]; then

@@ -686,10 +686,15 @@ preparef() {
     [ "$status" -eq 0 ]
     names="$(git -C "$REMOTE" diff --no-renames --name-only "$base" main | LC_ALL=C sort | tr '\n' ' ')"
     [ "$names" = ".docs/slice-plans/README.md .docs/slice-plans/archive/slice-a.md .docs/status/handoff.md .docs/status/progress.md .docs/status/roadmap.md slice-a.txt " ]
-    [ "$(git -C "$REMOTE" rev-list --merges "$base..main" | wc -l | tr -d ' ')" = 1 ]
-    [ "$(git -C "$REMOTE" rev-list --count "$base..main")" = 3 ]
-    [ "$(git -C "$REMOTE" rev-parse "main^^2")" = "$HEAD_SHA" ]
-    [ "$(git -C "$REMOTE" log -1 --format=%s main)" = "Finalize slice slice-a" ]
+    [ "$(git -C "$REMOTE" rev-list --merges "$base..main" | wc -l | tr -d ' ')" = 0 ]
+    [ "$(git -C "$REMOTE" rev-list --count "$base..main")" = 1 ]
+    [ "$(git -C "$REMOTE" rev-list --parents -n 1 main)" = "$CAND $base" ]
+    ! git -C "$REMOTE" merge-base --is-ancestor "$HEAD_SHA" main
+    [ "$(git -C "$REMOTE" log -1 --format=%s main)" = "Land slice slice-a" ]
+    tree="$(git -C "$REMOTE" rev-parse "main^{tree}")"
+    [ "$(jq -r .history "$SDIR/publication-receipt.json")" = squash ]
+    [ "$(jq -r .candidateTree "$SDIR/publication-receipt.json")" = "$tree" ]
+    [ "$(jq -r .resultTree "$SDIR/publication-receipt.json")" = "$tree" ]
     ! git -C "$REMOTE" ls-tree -r --name-only main | grep -q '^\.loom/'
     [ -z "$(claims)" ]
 }
@@ -911,4 +916,143 @@ EOS
     [ "$(jq -r .publishAttempt "$SDIR/candidate.json")" = true ]
     [ ! -e "$SDIR/publication-receipt.json" ]
     [ -n "$(claims)" ]
+}
+
+# ---- ADR 0028 squash landing history & tree-bound proof ----------------------
+
+@test "squash: multi-commit slice collapses to one sole-parent commit with tree-bound receipt" {
+    managed
+    git -C "$REPO" checkout -q br-slice-a
+    printf 'one\n' >"$REPO/extra1.txt"
+    git -C "$REPO" add extra1.txt
+    git -C "$REPO" commit -q -m "extra commit 1"
+    printf 'two\n' >"$REPO/extra2.txt"
+    git -C "$REPO" add extra2.txt
+    git -C "$REPO" commit -q -m "extra commit 2"
+    HEAD_SHA="$(git -C "$REPO" rev-parse HEAD)"
+    git -C "$REPO" checkout -q main
+    GATE="test -f slice-a.txt && test -f extra1.txt && test -f extra2.txt"
+    base="$(remote_main)"
+    preparef
+    landf --evidence "$WORK/ev.json"
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$REMOTE" rev-list --merges "$base..main" | wc -l | tr -d ' ')" = 0 ]
+    [ "$(git -C "$REMOTE" rev-list --count "$base..main")" = 1 ]
+    [ "$(git -C "$REMOTE" rev-list --parents -n 1 main)" = "$CAND $base" ]
+    ! git -C "$REMOTE" merge-base --is-ancestor "$HEAD_SHA" main
+    tree="$(git -C "$REMOTE" rev-parse "main^{tree}")"
+    [ "$(jq -r .history "$SDIR/candidate.json")" = squash ]
+    [ "$(jq -r .candidateTree "$SDIR/candidate.json")" = "$tree" ]
+    [ "$(jq -r .history "$SDIR/candidate-manifest.json")" = squash ]
+    [ "$(jq -r .candidateTree "$SDIR/candidate-manifest.json")" = "$tree" ]
+    [ "$(jq -r .history "$SDIR/publication-receipt.json")" = squash ]
+    [ "$(jq -r .candidateTree "$SDIR/publication-receipt.json")" = "$tree" ]
+    [ "$(jq -r .resultTree "$SDIR/publication-receipt.json")" = "$tree" ]
+}
+
+@test "granular: --history granular preserves merge and separate finalize commit" {
+    managed
+    base="$(remote_main)"
+    landf --history granular --candidate-only
+    [ "$status" -eq 0 ]
+    CAND="$output"
+    evidence "$CAND"
+    landf --history granular --evidence "$WORK/ev.json"
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$REMOTE" rev-list --merges "$base..main" | wc -l | tr -d ' ')" = 1 ]
+    [ "$(git -C "$REMOTE" rev-list --count "$base..main")" = 3 ]
+    [ "$(git -C "$REMOTE" rev-parse "main^^2")" = "$HEAD_SHA" ]
+    [ "$(git -C "$REMOTE" log -1 --format=%s main)" = "Finalize slice slice-a" ]
+    [ "$(jq -r .history "$SDIR/publication-receipt.json")" = granular ]
+}
+
+@test "squash: --message sets author-neutral commit message, invalidates stale candidate on change, and rejects AI attribution or empty" {
+    land --candidate-only --message ""
+    [ "$status" -eq 1 ]
+    land --candidate-only --message $'Land slice-a\n\nCo-Authored-By: Claude <noreply@anthropic.com>'
+    [ "$status" -eq 1 ]
+    land --candidate-only --message "Ship feature slice-a"
+    [ "$status" -eq 0 ]
+    CAND="$output"
+    [ "$(git -C "$REPO" log -1 --format=%s "$CAND")" = "Ship feature slice-a" ]
+    evidence "$CAND"
+    land --message "Different message" --evidence "$WORK/ev.json"
+    [ "$status" -eq 3 ]
+    [[ "$stderr" == *"fresh review evidence"* ]]
+    new="$(jq -r .candidateSha "$SDIR/candidate.json")"
+    [ "$new" != "$CAND" ]
+    evidence "$new"
+    land --message "Different message" --evidence "$WORK/ev.json"
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$REMOTE" log -1 --format=%s main)" = "Different message" ]
+}
+
+@test "history validation and unsupported modes pr-per-slice / merge-queue fail closed without switching modes" {
+    before="$(remote_main)"
+    land --history bogus --candidate-only
+    [ "$status" -eq 1 ]
+    land --mode pr-per-slice --candidate-only
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"failing closed without switching modes"* ]]
+    land --mode merge-queue --candidate-only
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"failing closed without switching modes"* ]]
+    [ "$(remote_main)" = "$before" ]
+    [ ! -e "$SDIR/candidate.json" ]
+}
+
+@test "verify-integrated: proves squash integration via receipt and checked tree without slice-head ancestry, and fails closed on drift" {
+    managed
+    base="$(remote_main)"
+    preparef
+    landf --evidence "$WORK/ev.json"
+    [ "$status" -eq 0 ]
+    ! git -C "$REMOTE" merge-base --is-ancestor "$HEAD_SHA" main
+
+    land --verify-integrated
+    [ "$status" -eq 0 ]
+    [[ "$output" == "integrated $CAND "* ]]
+
+    other_push later.txt
+    land --verify-integrated
+    [ "$status" -eq 0 ]
+    [[ "$output" == "integrated $CAND "* ]]
+
+    git -C "$REPO" checkout -q br-slice-a
+    printf 'unlanded\n' >"$REPO/unlanded.txt"
+    git -C "$REPO" add unlanded.txt
+    git -C "$REPO" commit -q -m "unlanded work"
+    HEAD_NEW="$(git -C "$REPO" rev-parse HEAD)"
+    git -C "$REPO" checkout -q main
+    land --head "$HEAD_NEW" --verify-integrated
+    [ "$status" -eq 1 ]
+
+    cp "$SDIR/publication-receipt.json" "$WORK/receipt.bak"
+    jq --arg z "$(printf '0%.0s' $(seq 1 40))" '.candidateTree = $z' "$WORK/receipt.bak" >"$SDIR/publication-receipt.json"
+    land --verify-integrated
+    [ "$status" -eq 10 ]
+
+    cp "$WORK/receipt.bak" "$SDIR/publication-receipt.json"
+    git -C "$REMOTE" update-ref refs/heads/main "$base"
+    land --verify-integrated
+    [ "$status" -eq 10 ]
+
+    rm -f "$SDIR/publication-receipt.json"
+    land --verify-integrated
+    [ "$status" -eq 1 ]
+}
+
+@test "squash: switching --history invalidates cached candidate evidence" {
+    prepare
+    land --history granular --evidence "$WORK/ev.json"
+    [ "$status" -eq 3 ]
+    [[ "$stderr" == *"fresh review evidence"* ]]
+}
+
+@test "squash: empty slice matching base fails closed without creating an empty commit" {
+    EMPTY_HEAD="$(git -C "$REPO" rev-parse main)"
+    land --head "$EMPTY_HEAD" --candidate-only
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"nothing to integrate"* ]]
+    [ ! -e "$SDIR/candidate.json" ]
 }
