@@ -1,16 +1,6 @@
 #!/usr/bin/env bash
-# loom — CLI entry point. Dispatches `loom doctor`, `loom run`, and `loom decide`
-# to the adjacent helpers and forwards their exit status.
-#
-# Exit codes: the helper's, or 2 for an unsupported command.
+# loom — CLI entry point delegating to the native Rust `loom` binary.
 set -u
-
-_usage() {
-    printf 'usage: loom doctor [--json]\n' >&2
-    printf '       loom run [options]\n' >&2
-    printf '       loom decide <subcommand> [args...]\n' >&2
-    exit 2
-}
 
 _self_dir() {
     local src="${BASH_SOURCE[0]}" dir link i=0
@@ -26,29 +16,76 @@ _self_dir() {
     CDPATH='' cd -- "$(dirname -- "$src")" && pwd -P
 }
 
-sub="${1:-}"
-[ -n "$sub" ] || _usage
-shift
+_canon_file() {
+    local p="$1" dir base link i=0
+    dir=$(CDPATH='' cd -- "$(dirname -- "$p")" && pwd -P) || return 1
+    base=$(basename -- "$p")
+    p="$dir/$base"
+    while [ -L "$p" ] && [ "$i" -lt 40 ]; do
+        i=$((i + 1))
+        link=$(readlink -- "$p") || return 1
+        case "$link" in
+        /*) p="$link" ;;
+        *) p="$(dirname -- "$p")/$link" ;;
+        esac
+        dir=$(CDPATH='' cd -- "$(dirname -- "$p")" && pwd -P) || return 1
+        p="$dir/$(basename -- "$p")"
+    done
+    [ -f "$p" ] && [ -x "$p" ] || return 1
+    printf '%s\n' "$p"
+}
 
-case "$sub" in
-doctor)
-    dir=$(_self_dir) || exit 2
-    exec "$dir/loom-doctor" "$@"
-    ;;
-run)
-    dir=$(_self_dir) || exit 2
-    node_bin="${LOOM_NODE:-$(command -v node 2>/dev/null || true)}"
-    if [ -z "$node_bin" ]; then
-        printf 'loom: node is required for loom run\n' >&2
-        exit 2
-    fi
-    exec "$node_bin" "$dir/loom-run.mjs" "$@"
-    ;;
-decide)
-    dir=$(_self_dir) || exit 2
-    exec "$dir/loom-decide" "$@"
-    ;;
-*)
-    _usage
-    ;;
-esac
+_find_loom() {
+    local shim_dir="$1" cand canon rest entry
+    for cand in \
+        "${LOOM_BIN:-}" \
+        "$shim_dir/../../../target/release/loom" \
+        "$shim_dir/../../../target/debug/loom" \
+        "${HOME:-}/.local/bin/loom" \
+        "${HOME:-}/.cargo/bin/loom"; do
+        [ -n "$cand" ] && [ -x "$cand" ] || continue
+        canon=$(_canon_file "$cand" 2>/dev/null) || continue
+        [ "$(dirname -- "$canon")" = "$shim_dir" ] && continue
+        case "$(head -c 2 "$canon" 2>/dev/null || true)" in
+        '#!'*) continue ;;
+        esac
+        printf '%s\n' "$canon"
+        return 0
+    done
+    rest="${PATH:-}"
+    while [ -n "$rest" ]; do
+        case "$rest" in
+        *:*)
+            entry="${rest%%:*}"
+            rest="${rest#*:}"
+            ;;
+        *)
+            entry="$rest"
+            rest=""
+            ;;
+        esac
+        [ -n "$entry" ] || entry="."
+        cand="$entry/loom"
+        [ -x "$cand" ] || continue
+        canon=$(_canon_file "$cand" 2>/dev/null) || continue
+        [ "$(dirname -- "$canon")" = "$shim_dir" ] && continue
+        case "$(head -c 2 "$canon" 2>/dev/null || true)" in
+        '#!'*) continue ;;
+        esac
+        printf '%s\n' "$canon"
+        return 0
+    done
+    return 1
+}
+
+_dir=$(_self_dir) || {
+    printf 'loom: cannot resolve plugin bin directory\n' >&2
+    exit 2
+}
+_bin=$(_find_loom "$_dir") || {
+    printf 'loom: Rust binary not found; install with: cargo install --path . --root ~/.local --force\n' >&2
+    exit 2
+}
+export LOOM_SHIM_DIR="$_dir"
+export LOOM_DOCTOR_BASH_VERSION="${LOOM_DOCTOR_BASH_VERSION:-${BASH_VERSION:-}}"
+exec "$_bin" "$@"

@@ -38,7 +38,7 @@ loom is a multi-client plugin (Claude Code, Codex CLI, Antigravity; see `README.
 - **`plugins/loom/adapters/`** — versioned compatibility matrices (`v0.2.0`, `v0.3.0`), installed-root/host bindings, and release fixtures.
 - **`.docs/`** — loom's own design memory (`spec/`, `ADR/`, `status/`, `slice-plans/`, `evaluations/`); not a plugin component.
 - **`plugins/loom/hooks/`** — `git-identity-guard.sh`, `role-governance-guard.sh`, and `precompact-write-ahead-backstop.sh`; shared `hooks.json` with policy/wire split across clients.
-- **`plugins/loom/bin/`** — `loom` (`doctor`, `run`, `decide`), `loom-run.mjs`, `loom-doctor`, `loom-profile`, `loom-decide`, `loom-coord`, `loom-land`, `loom-review`, `loom-eval-workspace`, `loom-resolve-helper`, `loom-launch-role`, `loom-verify-identity`, `loom-host-hc`, `loom-host-orca` (on `$PATH` in Claude plugin sessions, or invoke directly from `plugins/loom/bin/`).
+- **`src/` & `plugins/loom/bin/`** — Rust `loom` crate (`doctor`, `run`, `profile`, `verify-identity`, `resolve-helper`) installed at `~/.local/bin/loom` with thin shims in `plugins/loom/bin/`, plus remaining shell helpers (`loom-decide`, `loom-coord`, `loom-land`, `loom-review`, `loom-eval-workspace`, `loom-launch-role`, `loom-host-hc`, `loom-host-orca`).
 - **`gates/rust.md` & `gates/shell.md`** — verified Rust and Shell gates; unknown stacks follow `references/gate-learning.md`.
 - **`references/`** — `init-detection.md`, `greenfield.md`, `unaligned.md`, `initialized.md`, `status-machine.md`, `tooling.md`, `parallelism.md`, `review-findings.md`, `orchestration.md`, `commit-convention.md`, `severity.md`.
 

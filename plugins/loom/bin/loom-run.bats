@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# Offline test suite for `loom run` (plugins/loom/bin/loom-run.mjs) and
-# `loom decide` dispatch via `plugins/loom/bin/loom`.
+# Offline test suite for `loom run` (Rust binary) and `loom decide` dispatch
+# via `plugins/loom/bin/loom`.
 bats_require_minimum_version 1.5.0
 
 LOOM="${BATS_TEST_DIRNAME}/loom"
@@ -11,11 +11,6 @@ setup_file() {
     case "$LOOM_TEST_BASH" in /*) ;; *) return 1 ;; esac
     [ -x "$LOOM_TEST_BASH" ]
     [[ "$($LOOM_TEST_BASH -c 'printf %s "$BASH_VERSION"')" =~ $LOOM_EXPECTED_BASH_VERSION ]]
-    if [ -z "${LOOM_NODE:-}" ]; then
-        LOOM_NODE="$(command -v node)"
-        export LOOM_NODE
-    fi
-    [ -x "$LOOM_NODE" ]
 }
 
 setup() {

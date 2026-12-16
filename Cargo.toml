@@ -1,0 +1,17 @@
+[package]
+name = "loom"
+version = "0.3.0"
+edition = "2024"
+description = "Spec-driven multi-client AI dev loop CLI"
+license = "MIT"
+repository = "https://github.com/craigeous/loom"
+
+[[bin]]
+name = "loom"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
