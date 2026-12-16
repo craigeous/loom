@@ -439,6 +439,63 @@ mk_captures() { # <fresh_until> -> $WORK/cap/index.json
     [ "$status" -eq 0 ]
 }
 
+@test "code: --profile-light skips local review on code diffs, passes schema, verify, and gate-rerun" {
+    code_args "$HEAD_SHA" "$BASE"
+    ew prepare "${CODE_ARGS[@]}" --profile-light
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .review.status "$OUT/manifest.json")" = "skipped: profile-light" ]
+    [ ! -e "$OUT/inputs/review-findings.md" ]
+    schema_check "$SCHEMAS/loom-eval-workspace-manifest-v1.schema.json" "$OUT/manifest.json"
+    verify
+    [ "$status" -eq 0 ]
+    ew gate-rerun "$OUT" --repo "$REPO"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"status: rerun-passed"* ]]
+}
+
+@test "code: --profile-light rejects spec/ADR diffs on prepare and verify, and conflicts with --docs-only or --review-run" {
+    code_args "$HEAD_SHA" "$BASE"
+    ew prepare "${CODE_ARGS[@]}" --profile-light --docs-only
+    [ "$status" -eq 1 ]
+    ew prepare "${CODE_ARGS[@]}" --profile-light --review-run "$WORK"
+    [ "$status" -eq 1 ]
+    ew prepare "${CODE_ARGS[@]}" --profile-light --profile-light
+    [ "$status" -eq 1 ]
+
+    git -C "$REPO" checkout -q "$HEAD_SHA"
+    printf 'new spec\n' >"$REPO/.docs/spec/new.md"
+    git -C "$REPO" add .docs/spec/new.md
+    git -C "$REPO" commit -q -m "touch spec"
+    SPEC_SHA="$(git -C "$REPO" rev-parse HEAD)"
+
+    git -C "$REPO" checkout -q "$HEAD_SHA"
+    printf 'new adr\n' >"$REPO/.docs/ADR/0099-new.md"
+    git -C "$REPO" add .docs/ADR/0099-new.md
+    git -C "$REPO" commit -q -m "touch adr"
+    ADR_SHA="$(git -C "$REPO" rev-parse HEAD)"
+    git -C "$REPO" checkout -q main
+
+    code_args "$SPEC_SHA" "$BASE"
+    ew prepare "${CODE_ARGS[@]}" --profile-light
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"profile-light"* ]]
+    no_partial
+
+    code_args "$ADR_SHA" "$BASE"
+    ew prepare "${CODE_ARGS[@]}" --profile-light
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"profile-light"* ]]
+    no_partial
+
+    code_args "$SPEC_SHA" "$HEAD_SHA"
+    ew prepare "${CODE_ARGS[@]}" --docs-only
+    [ "$status" -eq 0 ]
+    edit_manifest '.review = {"status": "skipped: profile-light"}'
+    verify
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"spec or ADR"* ]]
+}
+
 @test "code: unassembled, invalid, mismatched and bootstrap review findings are rejected" {
     mk_review_run
     code_args "$HEAD_SHA" "$BASE"

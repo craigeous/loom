@@ -98,7 +98,7 @@
       "additionalProperties": false,
       "required": ["status"],
       "properties": {
-        "status": { "enum": ["assembled", "skipped: docs-only"] },
+        "status": { "enum": ["assembled", "skipped: docs-only", "skipped: profile-light"] },
         "run_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
         "findings_sha256": { "$ref": "#/$defs/sha256" }
       },

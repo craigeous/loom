@@ -30,18 +30,36 @@ Requested scope: the workflow argument (if empty, ask).
 
 ## Workflow Profiles
 
-The owner selects a workflow profile; loom recommends but never chooses. Light
-(developer → gate → code evaluator), Standard (plan → developer → local reviewers →
-evaluator), and Strict (research → plan review → developer → all reviewers →
-evaluator → owner gates) describe intended emphasis only: all required lifecycle
-stages remain mandatory under every profile, including approved plans, all three local
-finders, independent evaluation, gates, and the landing protocol. Relaxing any stage
-needs an approved spec amendment first.
+The owner selects a workflow profile; loom recommends but never chooses:
+
+- **Light** (fast lane for localized bugfixes, hotfixes, and small refactors;
+  advisory target `<= ~150` LOC; disallowed for changes touching `.docs/spec/` or
+  `.docs/ADR/`): skips `plan-evaluator` and the 3-finder local review (`loom-review`),
+  recording `skipped: profile-light` via `loom-eval-workspace prepare --type code
+  --profile-light`. Flow: optional concise brief/slice-plan → `developer` + full
+  gate → 1 independent cold cross-family `code-evaluator` + gate rerun → single-commit
+  squash land (`loom-land`).
+- **Standard** (default — normal features and multi-file slices): slice-plan →
+  `plan-evaluator` → `developer` + gate → 3-finder local review (`loom-review`) →
+  cold cross-family `code-evaluator` + gate rerun → single-commit squash land (`loom-land`).
+- **Strict** (specs, ADRs, security/governance, high-risk changes): research + review
+  (as needed) → plan → `plan-evaluator` → advisory human pauses before developer
+  dispatch and publication → `developer` + gate → 3-finder local review → cold
+  cross-family `code-evaluator` + gate rerun → `loom-land`.
+
+Under every profile, the full mechanical gate, independent cold cross-family code
+evaluation with independent gate rerun, author-neutral identity, and verified remote
+landing remain mandatory. Specs and ADRs are disallowed under Light and require
+Standard or Strict (checked mechanically via `loom-profile check-light` and
+`loom-eval-workspace prepare --profile-light`).
 
 - **Invocation.** At start and at resume run the helper by its resolved absolute
   installed path: `loom-profile resolve REPO [--profile light|standard|strict]
-  [--risk low|normal|high]`. Precedence is CLI flag over `REPO/.loom/profile.json`
-  over the default (`standard`). The risk is owner-supplied; never infer it.
+  [--risk low|normal|high] [--with-policy]`. Inspect a profile's executable stage
+  contract via `loom-profile policy <light|standard|strict>`, and verify Light-profile
+  diff eligibility before code evaluation via `loom-profile check-light REPO <base> <head>`.
+  Precedence is CLI flag over `REPO/.loom/profile.json` over the default (`standard`).
+  The risk is owner-supplied; never infer it.
 - **Show before dispatch.** Show the owner the selected profile, its source, the
   recommendation and its reason. The owner may explicitly choose a different profile.
   An invalid configuration stops dispatch (helper exit 1); fix it, do not fall back.
@@ -114,7 +132,11 @@ needs an approved spec amendment first.
       *Multi-session coordination*.
    d2. **When a slice reaches `Implemented`, before dispatching the code-evaluator,
       run the local review** (orchestration.md → "Automated review before a slice
-      lands"; `loom-local-review/v1`, ADR 0021). Resolve `loom-review` through the
+      lands"; `loom-local-review/v1`, ADR 0021) — unless running under the **Light**
+      profile on an eligible non-spec/non-ADR diff verified by `loom-profile
+      check-light REPO <base> <head>`, in which case skip `loom-review` and pass
+      `--profile-light` to `loom-eval-workspace prepare --type code` (recording
+      `skipped: profile-light`). Resolve `loom-review` through the
       installed helper mechanism; with the explicit full base/head commit IDs and the
       approved plan and gate-evidence paths run `loom-review prepare`, launch the
       three required finders (`review-correctness/v1`, `review-tests/v1`,

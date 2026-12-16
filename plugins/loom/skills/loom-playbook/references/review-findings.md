@@ -91,6 +91,7 @@ The artifact carries one `Aggregate:` line, set by the helper:
 | `ran-clean` | All three required finders valid and report no findings. |
 | `ran-with-findings` | All finders valid; at least one finding recorded below. |
 | `skipped: docs-only` | Pure-docs slice; no run launched (recorded by the orchestrator). |
+| `skipped: profile-light` | Light-profile code slice; 3-finder local review skipped by owner profile selection (disallowed for specs/ADRs). |
 
 A skip is never confusable with a clean review. An invalid run has no status token —
 it produces no artifact.

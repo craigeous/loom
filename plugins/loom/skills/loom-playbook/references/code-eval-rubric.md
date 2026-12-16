@@ -47,9 +47,10 @@ commit **diff**. Tag findings and derive the verdict per
 The orchestrator hands you a **review-findings artifact**
 (`.docs/evaluations/<slice-name>-review-findings.md`), assembled by `loom-review`
 from a validated `loom-local-review/v1` three-finder run
-([ADR 0021](../../../../../.docs/ADR/0021-loom-owned-local-review-protocol.md)), or
-an explicit `skipped: docs-only` for a pure-docs slice, as an additional input
-alongside the controlled inputs of
+([ADR 0021](../../../../../.docs/ADR/0021-loom-owned-local-review-protocol.md)), an
+explicit `skipped: docs-only` for a pure-docs slice, or an explicit
+`skipped: profile-light` for a Light-profile non-spec/non-ADR code slice, as an
+additional input alongside the controlled inputs of
 [ADR 0022](../../../../../.docs/ADR/0022-controlled-input-independent-evaluation.md)
 (the gate rerun remains mandatory). A missing or invalid required review is not
 valid evidence and not permission to land. The artifact is **advisory input, not an
@@ -69,9 +70,10 @@ tokens — do not restate them here.
   expect false positives — an unadjudicated finding must not decide a landing).
 - You **still own the verdict** — [`severity.md`](severity.md) is the single verdict
   authority; the findings add a review dimension, not a verdict path.
-- A `skipped: docs-only`/`ran-clean` status is **informational, not itself a finding** — a skip
-  means the review did not run and must never be read as a clean review. See
-  [`review-findings.md`](review-findings.md) for what each status token means.
+- A `skipped: docs-only`, `skipped: profile-light`, or `ran-clean` status is
+  **informational, not itself a finding** — a skip means the review did not run and
+  must never be read as a clean review. See [`review-findings.md`](review-findings.md)
+  for what each status token means.
 
 ## Hygiene
 

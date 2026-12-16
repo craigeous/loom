@@ -204,9 +204,12 @@ review before a slice lands" (the run step),
   other failures for correction. Unavailable review is not an eligible skip for code.
 - **Write-and-forget** (ADR 0012): once the artifact is committed, drop the output —
   do not reason over or branch on the findings; the code-evaluator adjudicates them.
-- **Applicability.** Run only when the diff touches at least one code (non-docs)
-  file. A pure-docs slice records `skipped: docs-only` without launching a run —
-  never "ran clean". `loom-repository-bootstrap/v1` (ADR 0023 §3) is a separate
+- **Applicability.** Run under Standard and Strict when the diff touches at least
+  one code (non-docs) file. A pure-docs slice records `skipped: docs-only` without
+  launching a run — never "ran clean". Under the Light profile (when verified
+  non-spec/non-ADR via `loom-profile check-light`), the local review is skipped and
+  `loom-eval-workspace prepare --type code --profile-light` records `skipped:
+  profile-light`. `loom-repository-bootstrap/v1` (ADR 0023 §3) is a separate
   bootstrap fallback, not an ordinary local-review run.
 - **Not the gate.** This is a new, separate review dimension — **not** part of
   the `format → lint → test` gate, which is unchanged (ADR 0010 §8).
@@ -245,18 +248,36 @@ At kickoff, confirm with the owner (AskUserQuestion if not already given):
 
 ## Workflow Profiles
 
-The owner selects a workflow profile; loom recommends but never chooses. Light
-(developer → gate → code evaluator), Standard (plan → developer → local reviewers →
-evaluator), and Strict (research → plan review → developer → all reviewers →
-evaluator → owner gates) describe intended emphasis only: all required lifecycle
-stages remain mandatory under every profile, including approved plans, all three local
-finders, independent evaluation, gates, and the landing protocol. Relaxing any stage
-needs an approved spec amendment first.
+The owner selects a workflow profile; loom recommends but never chooses:
+
+- **Light** (fast lane for localized bugfixes, hotfixes, and small refactors;
+  advisory target `<= ~150` LOC; disallowed for changes touching `.docs/spec/` or
+  `.docs/ADR/`): skips `plan-evaluator` and the 3-finder local review (`loom-review`),
+  recording `skipped: profile-light` via `loom-eval-workspace prepare --type code
+  --profile-light`. Flow: optional concise brief/slice-plan → `developer` + full
+  gate → 1 independent cold cross-family `code-evaluator` + gate rerun → single-commit
+  squash land (`loom-land`).
+- **Standard** (default — normal features and multi-file slices): slice-plan →
+  `plan-evaluator` → `developer` + gate → 3-finder local review (`loom-review`) →
+  cold cross-family `code-evaluator` + gate rerun → single-commit squash land (`loom-land`).
+- **Strict** (specs, ADRs, security/governance, high-risk changes): research + review
+  (as needed) → plan → `plan-evaluator` → advisory human pauses before developer
+  dispatch and publication → `developer` + gate → 3-finder local review → cold
+  cross-family `code-evaluator` + gate rerun → `loom-land`.
+
+Under every profile, the full mechanical gate, independent cold cross-family code
+evaluation with independent gate rerun, author-neutral identity, and verified remote
+landing remain mandatory. Specs and ADRs are disallowed under Light and require
+Standard or Strict (checked mechanically via `loom-profile check-light` and
+`loom-eval-workspace prepare --profile-light`).
 
 - **Invocation.** At start and at resume run the helper by its resolved absolute
   installed path: `loom-profile resolve REPO [--profile light|standard|strict]
-  [--risk low|normal|high]`. Precedence is CLI flag over `REPO/.loom/profile.json`
-  over the default (`standard`). The risk is owner-supplied; never infer it.
+  [--risk low|normal|high] [--with-policy]`. Inspect a profile's executable stage
+  contract via `loom-profile policy <light|standard|strict>`, and verify Light-profile
+  diff eligibility before code evaluation via `loom-profile check-light REPO <base> <head>`.
+  Precedence is CLI flag over `REPO/.loom/profile.json` over the default (`standard`).
+  The risk is owner-supplied; never infer it.
 - **Show before dispatch.** Show the owner the selected profile, its source, the
   recommendation and its reason. The owner may explicitly choose a different profile.
   An invalid configuration stops dispatch (helper exit 1); fix it, do not fall back.
