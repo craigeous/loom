@@ -100,7 +100,9 @@ Standard or Strict (checked mechanically via `loom-profile check-light` and
    role-governance guard blocks direct test-suite runs; `LOOM_ALLOW_ORCHESTRATOR_GATE=1`
    permits only the spec 04 landing-gate `scripts/check` rerun.)
    a. Scan `.docs/` **`Status:` lines + git** (the `loom-status` digest, **not**
-      artifact bodies) → current state.
+      artifact bodies) → current state. You may invoke `bin/loom run --json` to
+      compute the deterministic next step, enforce profile/escalation rules, and
+      persist `.git/loom/run.json`.
    b. Pick the next action from the dispatch table (status-machine.md). If none, or
       the next action is outside scope → **break**.
    c. If the transition is an owner-claimed gate → pause, show the artifact + the

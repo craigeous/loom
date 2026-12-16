@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# loom — CLI entry point. Dispatches `loom doctor [--json]` to the adjacent
-# loom-doctor helper and forwards its exit status.
+# loom — CLI entry point. Dispatches `loom doctor`, `loom run`, and `loom decide`
+# to the adjacent helpers and forwards their exit status.
 #
 # Exit codes: the helper's, or 2 for an unsupported command.
 set -u
 
 _usage() {
     printf 'usage: loom doctor [--json]\n' >&2
+    printf '       loom run [options]\n' >&2
+    printf '       loom decide <subcommand> [args...]\n' >&2
     exit 2
 }
 
@@ -24,7 +26,29 @@ _self_dir() {
     CDPATH='' cd -- "$(dirname -- "$src")" && pwd -P
 }
 
-[ "${1:-}" = doctor ] || _usage
+sub="${1:-}"
+[ -n "$sub" ] || _usage
 shift
-dir=$(_self_dir) || exit 2
-exec "$dir/loom-doctor" "$@"
+
+case "$sub" in
+doctor)
+    dir=$(_self_dir) || exit 2
+    exec "$dir/loom-doctor" "$@"
+    ;;
+run)
+    dir=$(_self_dir) || exit 2
+    node_bin="${LOOM_NODE:-$(command -v node 2>/dev/null || true)}"
+    if [ -z "$node_bin" ]; then
+        printf 'loom: node is required for loom run\n' >&2
+        exit 2
+    fi
+    exec "$node_bin" "$dir/loom-run.mjs" "$@"
+    ;;
+decide)
+    dir=$(_self_dir) || exit 2
+    exec "$dir/loom-decide" "$@"
+    ;;
+*)
+    _usage
+    ;;
+esac

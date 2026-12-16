@@ -125,8 +125,11 @@ loom/                                    # this repo = loom core + client bindin
 │   ├── roles/                           # canonical role contracts
 │   ├── finders/                         # local review finders (correctness, tests, security)
 │   ├── bin/                             # unified CLI and helpers
-│   │   ├── loom                         # top-level CLI entry point
+│   │   ├── loom                         # top-level CLI entry point (doctor, run, decide)
+│   │   ├── loom-run.mjs                 # deterministic state-machine driver CLI
 │   │   ├── loom-doctor                  # read-only diagnostics helper
+│   │   ├── loom-profile                 # workflow profile policy & light-eligibility helper
+│   │   ├── loom-decide                  # optional SystemOne/Jev decision helper
 │   │   ├── loom-coord                   # multi-session coordination CLI
 │   │   ├── loom-land                    # remote-first landing helper
 │   │   ├── loom-review                  # local review protocol runner
@@ -149,6 +152,12 @@ or through client commands):
 ```sh
 # Run repository and environment diagnostics
 loom doctor [--json] [--repo <path>]
+
+# Deterministic driver loop state inspection or execution
+loom run [--repo <path>] [--profile light|standard|strict] [--json]
+
+# Optional SystemOne/Jev pre-compression and decision gates
+loom decide <skeleton-doc|skeleton-diff|loop-health|route-role> [args...]
 
 # Multi-session coordination
 loom coord lock-acquire
