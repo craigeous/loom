@@ -35,7 +35,7 @@ archived on landing. On conflict, the spec wins.
 | Research   | `research.md`           | researcher  | Draft → Research Review → Approved |
 | ADR        | `adr.md`                | planner     | Draft → Plan Review → Approved (then immutable) |
 | Spec       | `spec.md`               | planner     | Draft → Plan Review → Approved (then frozen) |
-| Slice-plan | `slice-plan.md`         | planner     | Draft → Plan Review → Approved → In Progress → Implemented → (code review) → Ready to Publish → Landed → Archived |
+| Slice-plan | `slice-plan.md`         | planner     | Draft → Plan Review → Approved → In Progress → Implemented → (code review) → Ready to Publish → Landed → Archived *(Light skips Plan Review & 3-finder local review on non-spec/non-ADR changes)* |
 | Evaluation | `evaluation.md`         | evaluators  | (verdict file, not gated) |
 
 ## References (`references/`)
@@ -84,27 +84,28 @@ archived on landing. On conflict, the spec wins.
 ## Gates (`gates/`)
 
 The gate is `format → lint → test`, run in that order before a slice is
-`Implemented`. **Rust is the only verified gate** (`gates/rust.md`). For an unknown
-stack, the full learn-a-gate path is specified in `references/gate-learning.md`
-(inspect tooling → propose → owner-confirm → run-green-once → record
-`gates/<stack>.md`). A gate stays UNVERIFIED until it has run green once.
+`Implemented`. **Verified gates ship for Rust (`gates/rust.md`) and Shell
+(`gates/shell.md`).** For an unknown stack, the full learn-a-gate path is
+specified in `references/gate-learning.md` (inspect tooling → propose →
+owner-confirm → run-green-once → record `gates/<stack>.md`). A gate stays
+UNVERIFIED until it has run green once.
 
-## Model tiers (ADR 0002, 0012)
+## Capability profiles & model tiers (ADR 0002, 0012, 0027, 0034)
 
-researcher `haiku` · developer `sonnet` · planner + plan-evaluator + code-evaluator
-`opus` · **orchestrator `sonnet`** (ADR 0012). Only tiers are pinnable; exact
-versions track the environment.
+- **Economy** (`researcher`) · **Standard** (`developer`, `orchestrator`) · **Deep review** (`planner`, `plan-evaluator`, `code-evaluator`).
+- Exact per-client models and efforts are resolved via `loom-launch-role` and [`../../adapters/compatibility/v0.3.0.json`](../../adapters/compatibility/v0.3.0.json) (precedence: CLI > `.docs/loom-models.json` > ambient config > matrix fallback).
 
-## Roles (ADR 0001, 0004)
+## Roles & Surfaces (ADR 0001, 0004, 0018)
 
-The orchestrator (the main `/loom:run` session) spawns five cold role agents; they
-hand off through `.docs/` files and a commit per handoff. Evaluators review blind; no
-role approves its own work. Plugin commands are namespaced `/loom:<name>`; agents are
-`loom:<role>`.
+The orchestrator (Claude `/loom:run`, Codex `$loom-run`, Antigravity `.agents/skills/loom-run`, or deterministic `plugins/loom/bin/loom run` CLI) spawns five cold role agents; they hand off through `.docs/` files and a commit per handoff. Evaluators review blind; no role approves its own work. Command surfaces: Claude `/loom:<name>` (`loom:<role>`), Codex `$loom-<name>`, Antigravity `.agents/skills/loom-<name>`.
+
+## Workflow profiles & landing (ADR 0028)
+
+Owner-selected workflow profiles (`loom-profile`): `light` (localized non-spec/non-ADR changes `<= ~150` LOC advisory; skips `plan-evaluator` and 3-finder `loom-review`), `standard` (default), and `strict` (adds advisory human pauses before developer dispatch and publication). Gate, cross-family cold code evaluation + gate rerun, author-neutral commits, and verified remote landing remain mandatory. `loom-land` defaults to single-commit squash publication (`--history squash`; `--history granular` optional).
 
 ## Thin orchestrator (ADR 0012)
 
-The orchestrator runs on `sonnet` and stays thin: its context scales with the number
+The orchestrator runs on the **Standard** profile and stays thin: its context scales with the number
 of in-flight artifacts, not the size of the work product. It passes roles `.docs/`
 **paths, never bodies**; every role returns only a **bounded contract** (`Status:` +
 path(s) + ≤~150-token summary + the one branch signal), never its body; the

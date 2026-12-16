@@ -14,6 +14,10 @@ Schema: loom-project-instructions/v1
 
 - Five cold lifecycle roles hand off through committed `.docs/` artifacts; no role
   evaluates its own work and only the root orchestrator delegates.
+- Workflow profiles (`light` / `standard` / `strict`) tune ceremony (`light` skips
+  plan evaluation and 3-finder review on non-spec/non-ADR diffs) while keeping the
+  gate, cross-family cold evaluation with gate rerun, author-neutral commits, and
+  verified remote landing mandatory (`loom-land` defaults to single-commit squash).
 - Approved specs are frozen and changed only by a planner plus cold plan evaluator.
 - The configured remote target and verified receipt establish `Landed`; local `main`
   is not publication authority and target refs are never force-pushed.
@@ -21,19 +25,20 @@ Schema: loom-project-instructions/v1
   harness) pair is supported only in a release whose compatibility matrix lists it
   with complete conformance evidence; there is no private or partial support tier.
   Evidence from one platform or harness is not conformance for another.
-- One canonical instruction digest renders Loom-owned blocks in both root adapters.
+- One canonical instruction digest renders Loom-owned blocks in root adapters.
 
 ## Gate
 
 - Run `scripts/check` from any working directory; it performs the pinned metadata,
   format, lint, syntax, Bash runtime, link, and client-validation stages.
-- Shipped scripts require Bash 3.2+, Git 2.34+, and jq 1.6+.
-- The v0.2 release gate remains M0–M7 on the complete spec-10 host/client matrix.
+- Shipped shell scripts require Bash 3.2+, Git 2.34+, and jq 1.6+; `loom run` and
+  repository validation require Node.js 22+.
 
 ## Repository map
 
-- [`plugins/loom/`](../../plugins/loom/) — one distribution, manifests, adapters,
-  commands, roles, hooks, helpers, and playbook.
+- [`README.md`](../../README.md) — human installation, workflow profile, and CLI guide.
+- [`plugins/loom/`](../../plugins/loom/) — distribution manifests, adapters,
+  commands, roles, hooks, `bin/loom` (`doctor`, `run`, `decide`) & helpers, and playbook.
 - [Specs](../spec/README.md) and [ADRs](../ADR/README.md) — intended design and
   immutable decision history.
 - [Slice plans](../slice-plans/README.md) and [evaluations](../evaluations/README.md)

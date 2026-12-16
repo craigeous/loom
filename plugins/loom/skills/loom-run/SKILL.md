@@ -13,8 +13,9 @@ through `.docs/`.
 plugin root through your client's adapter contract (spec 10 → *Installed-root and
 helper binding*): Claude resolves the physical `CLAUDE_PLUGIN_ROOT`; Codex resolves
 the physical root by ascending two directories from its loaded
-`skills/loom-run/SKILL.md` source path. Every reference below is root-relative to
-that resolved root.
+`skills/loom-run/SKILL.md` source path; Antigravity resolves helpers via
+`loom-resolve-helper antigravity <abs-path-to-.agents/skills/loom-run/SKILL.md>`.
+Every reference below is root-relative to that resolved root.
 
 Read first (source of truth):
 - `skills/loom-playbook/references/orchestration.md`

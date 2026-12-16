@@ -1,34 +1,293 @@
 # loom
 
-**loom** weaves a development loop out of five specialist roles —
-*researcher, planner, plan evaluator, developer, code evaluator* — and drives
-them through a file-based, spec-driven process so that work survives context
-resets and is reviewed through independent cold-agent evaluation with controlled
-inputs.
+**loom** is a multi-client, spec-driven AI development workflow that breaks work across five specialist roles — *researcher, planner, plan evaluator, developer, and code evaluator* — running each step in a fresh (cold) session and passing state through committed git files so work survives context resets and is verified by independent cold-agent evaluation with controlled inputs.
 
-loom provides its behavioral workflow across multiple client environments:
+loom runs across:
 - **Claude Code** (`plugins/loom`, `.claude-plugin/marketplace.json`)
 - **Codex CLI** (`plugins/loom`, `.agents/plugins/marketplace.json`)
-- **Antigravity / Gemini CLI** (`.agents/skills/`, `.gemini/skills/`)
+- **Antigravity CLI** (`.agents/skills/` thin adapters routing to `plugins/loom/skills/`)
+- **Host harnesses** **Orca** and **Herdr (`hc`)** ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md))
 
-Inside a repository, loom detects how aligned that repo is with loom's conventions
-and either bootstraps, migrates, or resumes work. A thin orchestrator spawns each
-role as a **cold agent** on the model best suited to its job, enforces
-cross-family evaluation routing so evaluators never approve their own model family's
-work, hands off work through durable files in `.docs/`, and stops at the scope boundary
-or human checkpoint you declare.
+A thin orchestrator (or the deterministic `loom run` CLI) selects the workflow profile, spawns each role cleanly on its target model tier, keeps producing roles separate from evaluators across model families, records durable decisions in `.docs/`, verifies a passing mechanical gate (`format → lint → test`), and publishes via verified remote single-commit squash landing.
 
-## Why
+## Why loom
 
-- **Context drift** — long sessions lose the thread. loom keeps durable memory in
-  `.docs/` so any cold agent can resume from files alone.
-- **Controlled evaluation** — independent cold-agent evaluation with controlled,
-  sanitized inputs separates producing and evaluating invocations and prohibits
-  self-approval.
-- **Token-smart automation** — each role runs on the model best suited to its job;
-  judgment-heavy evaluation roles use the strongest model from an independent family.
-- **Fail-closed safety** — strict identity guards, per-session write-ahead backstops,
-  and atomic git-ref coordination prevent repo corruption and accidental commits.
+- **Survives context resets** — durable plans, specs, decisions, and handoff state live in `.docs/`, not in chat memory, so any new session resumes cleanly from disk.
+- **Controlled independent evaluation** — evaluators read only a sanitized snapshot and diff, run the project's test gate themselves, and never approve their own model family's output.
+- **Right-sized ceremony (`light` / `standard` / `strict`)** — use `light` for fast bugfixes and small refactors, `standard` for normal features, and `strict` for specs, ADRs, and high-risk changes.
+- **Clean git history by default** — slices land as one author-neutral squashed commit verified against the remote branch (`loom-land --history squash`).
+- **Fail-closed safety guards** — PreToolUse hooks guard git author identity and role boundaries without blocking non-Loom repos, while git-ref locks and claims coordinate concurrent sessions.
+
+---
+
+## Quick Start (macOS)
+
+### Prerequisites & Supported Platforms
+
+- **OS:** macOS 14+ on Apple silicon (`arm64`) for `v0.2.0` and `v0.3.0`. Ubuntu 22.04/24.04 x86-64 moves to `v0.4.0` (M10); macOS Intel, Native Windows, PowerShell, Git Bash/MSYS2, Cygwin, and WSL are unsupported.
+- **Runtime tools:** **Bash 3.2+**, **Git 2.34+**, and **jq 1.6+** for core helpers; **Node.js 22+** for `loom run` and repository validation.
+- **Clients & hosts:** Claude Code `>= 2.1.216`, Codex CLI `>= 0.144.6`, Antigravity CLI `>= 1.4.12`, plus hosts Orca `>= 1.4.250` and Herdr (`hc`) `>= 0.1.16` ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)). Newer client versions require release evidence per [spec 10](.docs/spec/10-packaging.md).
+- **Plugin dependencies:** none (zero external plugin dependencies).
+
+### 1. Put `loom` on Your `$PATH` (Recommended)
+
+Symlink the unified CLI entry point so `loom doctor`, `loom run`, and `loom decide` work from any terminal directory (assuming `~/.local/bin` is in your `$PATH`):
+
+```sh
+mkdir -p ~/.local/bin
+ln -sf /Users/craig/git/loom/plugins/loom/bin/loom ~/.local/bin/loom
+loom doctor
+```
+
+*(Replace `/Users/craig/git/loom` if your checkout lives elsewhere.)*
+
+### 2. Install or Refresh Your Client Plugin
+
+#### Claude Code
+
+```sh
+/plugin marketplace add craigeous/loom     # or: /plugin marketplace add /path/to/loom (local checkout)
+/plugin install loom@loom
+```
+
+To upgrade from a newer checkout or remote:
+
+```sh
+/plugin uninstall loom@loom
+/plugin install loom@loom
+```
+
+#### Codex CLI
+
+```sh
+codex plugin marketplace add /absolute/path/to/loom
+codex plugin add loom@loom
+```
+
+To upgrade after updating your checkout:
+
+```sh
+codex plugin remove loom@loom
+codex plugin add loom@loom
+```
+
+If Codex prompts that hook contents changed (`plugin contents changed; hook approval required`), review and approve them with `/hooks` inside Codex CLI. Codex syntax follows the checked-in fixtures and [spec 10](.docs/spec/10-packaging.md).
+
+#### Antigravity CLI
+
+Antigravity CLI (`>= 1.4.12`) is verified in `v0.3.0` on macOS 14+ Apple silicon (`v0.3.0` release evidence, [ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)) and discovers `.agents/skills/loom-*/SKILL.md` adapters routing to `plugins/loom/skills/loom-*/SKILL.md` ([ADR 0027](.docs/ADR/0027-client-model-matrix-modernization-and-ambient-inheritance.md)). Refresh by updating the checkout so `.agents/skills/` stays synced with `plugins/loom/`.
+
+### 3. Initialize a Target Repository
+
+Inside any git repository you want Loom to manage:
+
+1. Make sure git has a real author name and email (Loom blocks `@localhost` fallbacks):
+   ```sh
+   git config user.name "Your Name"
+   git config user.email "you@example.com"
+   ```
+2. Run a health check:
+   ```sh
+   loom doctor
+   ```
+3. In your AI client, run the init workflow:
+   - **Claude Code:** `/loom:init`
+   - **Codex CLI:** `$loom-init`
+   - **Antigravity:** ask the agent to run the `loom-init` skill
+
+Loom classifies the repo (**Greenfield**, **Unaligned**, or **Initialized**), scaffolds `.docs/`, confirms or learns your `format → lint → test` gate (verified gates ship for [Rust](plugins/loom/skills/loom-playbook/gates/rust.md) and [Shell](plugins/loom/skills/loom-playbook/gates/shell.md)), and leaves the repo ready to run. Existing tracked `.docs/` state is untouched across plugin upgrades.
+
+---
+
+## Workflow Profiles & Landing Policy
+
+Choose how much process a task needs while keeping core safety guarantees intact:
+
+| Profile | Best For | Plan Eval | 3-Finder Local Review | Mechanical Gate + Cold Cross-Family Code Eval | Advisory Human Pauses |
+|---|---|---|---|---|---|
+| **`light`** | Bugfixes, hotfixes, small refactors (`<= ~150` LOC advisory) | **Skipped** | **Skipped** | **Required** | None |
+| **`standard`** *(default)* | Normal multi-file features and regular slices | Required | Required | **Required** | None (unless `--claimed-gate`) |
+| **`strict`** | Specs, ADRs, security/governance, high-risk changes | Required | Required | **Required** | Before developer dispatch & publication |
+
+**Rules across all profiles:**
+- Touching `.docs/spec/` or `.docs/ADR/` is **disallowed under `light`** and fails closed (`loom-profile check-light` / `loom-eval-workspace prepare --profile-light`). Use `standard` or `strict`.
+- Every profile still requires the full mechanical gate, independent cold-agent evaluation with controlled inputs from another model family + independent gate rerun, author-neutral commits, and verified remote landing.
+- **How a profile is chosen:** `--profile` CLI flag overrides `<repo>/.loom/profile.json` (e.g. `{"profile":"light"}`), which overrides the `standard` default. Passing `--risk low|normal|high` prints a recommendation without overriding your selection.
+
+### Single-Commit Squash Landing ([ADR 0028](.docs/ADR/0028-landing-history-policy.md))
+
+By default, `loom-land` uses `--history squash`:
+- Builds one clean, author-neutral commit on top of the fetched remote target branch (instead of merging multi-commit per-round churn directly onto `main`).
+- Runs the gate and optional `--finalize` step against that candidate, pushes without force, verifies remote state, and writes a tree-bound publication receipt.
+- Cleanup afterward uses read-only `loom-land --verify-integrated` so branches/worktrees can be removed cleanly even when slice commits were squashed.
+- Pass `--history granular` if you intentionally want merge + finalize commits preserved on the target branch.
+
+---
+
+## How to Use loom
+
+### Cross-Client Command Reference
+
+| Workflow | Claude Code | Codex CLI | Antigravity | What it does |
+|---|---|---|---|---|
+| **Run loop** | `/loom:run [scope]` | `$loom-run [scope]` | `loom-run` | Detect state, pick profile/scope, drive the full loop |
+| **Init repo** | `/loom:init` | `$loom-init` | `loom-init` | Scaffold or align `.docs/`, verify identity & gate |
+| **Diagnostics** | `/loom:doctor` | `$loom-doctor` | `loom-doctor` | Read-only environment, git, and `.docs/` check |
+| **Status scan** | `/loom:status` | `$loom-status` | `loom-status` | Summarize `.docs/` artifact statuses without editing anything |
+| **Research** | `/loom:research <topic>` | `$loom-research <topic>` | `loom-research` | One-off Economy-tier cited research note into `.docs/research/` |
+| **Plan** | `/loom:plan [focus]` | `$loom-plan [focus]` | `loom-plan` | One-off Deep-review pass to draft/revise ADR, spec, or slice-plan |
+| **Eval plan** | `/loom:eval-plan [path]` | `$loom-eval-plan [path]` | `loom-eval-plan` | One-off plan evaluation against specs/ADRs |
+| **Develop** | `/loom:develop [slice]` | `$loom-develop [slice]` | `loom-develop` | One-off implementation of an approved slice-plan + gate |
+| **Eval code** | `/loom:eval-code [slice]` | `$loom-eval-code [slice]` | `loom-eval-code` | One-off code evaluation + isolated gate rerun |
+
+### Everyday Examples
+
+**1. Fast bugfix (`light` fast lane):**
+- Option A — save `{"profile":"light"}` in `<repo>/.loom/profile.json` for bugfix work, or ask for the `light` profile when starting `/loom:run fix-cache-race` / `$loom-run fix-cache-race`.
+- Loom runs implementation + full gate, skips plan-eval and 3-finder review, runs one independent cross-family code evaluation + gate rerun, and squash-lands one clean commit.
+
+**2. Normal feature (`standard` default):**
+```text
+/loom:init                      # Claude Code (once per repo)
+/loom:run add-login-form        # Codex: $loom-run add-login-form · Antigravity: loom-run
+```
+Loom confirms scope and any owner `--claimed-gate` pauses, drafts and evaluates the slice-plan, implements with the gate, runs 3-finder local review, runs cross-family code evaluation, finalizes `.docs/status/`, and squash-lands to the remote branch. If interrupted, re-run `/loom:run` / `$loom-run` or `loom run` to resume from `.docs/` and `.git/loom/run.json`.
+
+**3. Inspect or drive the state machine from your terminal (`loom run`):**
+```sh
+# Dry-run inspection (safe, read-only plan + persisted state snapshot in .git/loom/run.json)
+loom run --repo /path/to/repo --profile light --json
+
+# Automated step/loop execution when you supply a worker command + gate
+loom run --repo /path/to/repo --slice my-fix --profile light \
+  --gate "npm test" --execute --loop --worker-cmd "<your-agent-runner>"
+
+# Resume past a Strict advisory pause or --claimed-gate checkpoint
+loom run --repo /path/to/repo --approve-pause --execute
+```
+
+---
+
+## CLI & Standalone Helper Reference
+
+### Top-Level `loom` CLI ([`plugins/loom/bin/loom`](plugins/loom/bin/loom))
+
+`loom` provides three subcommands:
+
+```sh
+# 1. Read-only foundation & repo diagnostics
+loom doctor [--json] [--repo <path>]
+
+# 2. Deterministic state-machine driver (dry-run by default; add --execute / --loop to run steps)
+loom run [--repo <path>] [--slice <name>] [--scope research|adr|plan|implement|slice|full] \
+         [--profile light|standard|strict] [--risk low|normal|high] \
+         [--client claude|codex|antigravity] [--gate <cmd>] [--base <rev>] \
+         [--remote <name>] [--target-ref <ref>] [--session <sid>] \
+         [--evidence <file>] [--finalize <cmd>] [--claimed-gate <gate>] [--approve-pause] \
+         [--decide | --require-decide] [--execute [--loop] [--max-steps <N>] [--worker-cmd <cmd>]] [--json]
+
+# 3. Optional SystemOne / Jev pre-compression & decision gates (off by default)
+loom decide <skeleton-doc|skeleton-diff|secret-status|secret-set|eval-audit|loop-health|route-role> [args...]
+```
+
+**Notes on `loom run` and `loom decide`:**
+- `loom run` inspects git + `.docs/`, resolves profile rules via `loom-profile`, enforces Light-profile path rules (failing closed on `.docs/spec/` or `.docs/ADR/`), persists state in `<git-common-dir>/loom/run.json`, pauses on round limits (`>= 5` FAILs), clarification needs, or 2 consecutive FAILs, and executes workers/gates/`loom-land` only when `--execute` is passed.
+- `loom decide` is **disabled by default** (`LOOM_SYSTEMONE_ENABLED=0` / unset), returning `{ "status": "skipped", "reason": "systemone_disabled" }` with exit `0` so normal offline work is never blocked. To enable it, store an API token securely in macOS Keychain via `loom decide secret-set`, set `LOOM_SYSTEMONE_ENABLED=1` (or pass `--require` / `--require-decide` to fail closed on rejection or missing service).
+
+### Standalone Helpers (`plugins/loom/bin/loom-*`)
+
+Internal and advanced helpers live in [`plugins/loom/bin/`](plugins/loom/bin/) as **hyphenated executables** (on `$PATH` inside enabled plugin sessions, or invoked via `loom-resolve-helper` / absolute path — **not** via `loom <subcommand>`):
+
+```sh
+# Profile inspection & Light-mode diff check
+plugins/loom/bin/loom-profile policy light
+plugins/loom/bin/loom-profile resolve /path/to/repo --profile light --risk low --with-policy
+plugins/loom/bin/loom-profile check-light /path/to/repo <base-sha> <head-sha>
+
+# Multi-session coordination locks & slice claims
+loom-coord lock-acquire
+loom-coord claim <slice-name>
+loom-coord checkpoint-write --session <id> "<next action>"
+loom-coord lock-release
+
+# Local 3-finder code review (Standard / Strict)
+loom-review prepare --slice <name> --base <sha> --head <sha> --plan <path> --gate-evidence <path>
+loom-review validate <run-dir|run-id>
+loom-review assemble <run-dir|run-id> --out <path>
+
+# Sanitized evaluation workspace & independent gate rerun
+loom-eval-workspace prepare --type code --head <sha> --base <sha> --artifact <plan-path> --gate-evidence <file> --profile-light
+loom-eval-workspace gate-rerun <run-dir|run-id>
+loom-eval-workspace record <run-dir|run-id>
+
+# Remote-first publication (must be invoked by absolute path)
+/path/to/loom/plugins/loom/bin/loom-land --repo <path> --remote origin --target-ref refs/heads/main \
+  --mode remote-direct --slice <name> --session <sid> --head <sha> --history squash --evidence <file>
+
+# Role launcher, helper resolver, and identity verifier
+plugins/loom/bin/loom-launch-role <claude|codex|antigravity|auto> <role>
+plugins/loom/bin/loom-resolve-helper <claude|codex|antigravity> [abs-skill-path] <helper>
+plugins/loom/bin/loom-verify-identity <baseline-sha|unborn>
+```
+
+---
+
+## Repository Layout
+
+```text
+loom/                                    # this repo = loom core + client bindings
+├── .claude-plugin/marketplace.json      # Claude plugin marketplace catalog
+├── .agents/                             # Codex catalog and Antigravity client skills
+│   ├── plugins/marketplace.json
+│   └── skills/                          # Antigravity thin skill adapters
+├── plugins/loom/                        # shippable plugin & CLI helpers
+│   ├── .claude-plugin/plugin.json
+│   ├── .codex-plugin/plugin.json
+│   ├── adapters/                        # compatibility matrices (v0.2.0, v0.3.0) & root/host bindings
+│   ├── commands/                        # Claude thin command adapters (/loom:*)
+│   ├── agents/                          # Claude thin agent adapters (loom:*)
+│   ├── roles/                           # canonical role contracts
+│   ├── finders/                         # local review finders (correctness, tests, security)
+│   ├── bin/                             # unified CLI and standalone helpers
+│   │   ├── loom                         # top-level CLI entry point (doctor, run, decide)
+│   │   ├── loom-run.mjs                 # deterministic state-machine driver CLI
+│   │   ├── loom-doctor                  # read-only foundation diagnostics
+│   │   ├── loom-profile                 # workflow profile policy & Light-diff eligibility
+│   │   ├── loom-decide                  # optional SystemOne / Jev state skeletons & gates
+│   │   ├── loom-coord                   # multi-session git-CAS lock & claim coordination
+│   │   ├── loom-land                    # remote-first squash/granular landing helper
+│   │   ├── loom-review                  # local 3-finder review protocol runner
+│   │   ├── loom-eval-workspace          # sanitized evaluation workspace & gate-rerun helper
+│   │   ├── loom-launch-role             # cross-family compatibility-matrix role launcher
+│   │   ├── loom-resolve-helper          # installed-root SemVer-checked helper resolver
+│   │   ├── loom-verify-identity         # post-commit author-neutral identity verifier
+│   │   ├── loom-host-hc                 # Herdr host observation & cleanup helper
+│   │   └── loom-host-orca               # Orca host observation & cleanup helper
+│   ├── hooks/                           # git-identity-guard.sh, role-governance-guard.sh, precompact-write-ahead-backstop.sh
+│   ├── schemas/                         # JSON Schemas for manifests, reviews, launches, evidence
+│   └── skills/                          # canonical workflow skills & loom-playbook/
+├── scripts/check                        # pinned local gate (1024 Bats tests snapshot)
+└── .docs/                               # loom's own design memory (specs, ADRs, status)
+```
+
+### Tracked vs. Untracked State
+
+- **Tracked (`.docs/`):** `spec/`, `ADR/`, `research/`, `slice-plans/`, `evaluations/`, and `status/` (`handoff.md`, `progress.md`, `roadmap.md`, `project-instructions.md`). Authoritative design lives in [`.docs/spec/`](.docs/spec/README.md) (start with [`00-overview.md`](.docs/spec/00-overview.md)); architecture decisions are in [`.docs/ADR/`](.docs/ADR/README.md); live history is in [`.docs/status/progress.md`](.docs/status/progress.md) and [`.docs/status/roadmap.md`](.docs/status/roadmap.md).
+- **Untracked (`<git-common-dir>/loom/`, usually `.git/loom/`):** `run.json`, locks, slice claims, checkpoints, review runs, and publication receipts — never committed.
+
+---
+
+## Expectations & Model Tiers
+
+| Tier | Roles | Relative capability and cost |
+|---|---|---|
+| Economy | researcher | smallest/cheapest model |
+| Standard | developer, orchestrator | mid-tier model |
+| Deep review | planner, plan evaluator, code evaluator | strongest model, highest cost |
+
+Concrete model mappings per client live in [`plugins/loom/adapters/compatibility/v0.3.0.json`](plugins/loom/adapters/compatibility/v0.3.0.json) and follow client-native precedence (CLI > `.docs/loom-models.json` > ambient config > matrix fallback, per [ADR 0027](.docs/ADR/0027-client-model-matrix-modernization-and-ambient-inheritance.md)). Elapsed time and tokens scale with slice size, selected profile (`light` vs `standard`/`strict`), gate runtime, and review rounds.
+
+---
 
 ## Status
 
@@ -36,63 +295,43 @@ Current milestone: M10
 
 **Milestones M0 through M9 complete; M10 in progress.**
 
-- **M0 — Baseline & Multi-Client Proof**: Reproducible local gate (`scripts/check`),
-  four-cell hosted CI, static Claude Code / Codex packaging contracts, and verified
-  native lifecycle (install, hook wire, helper resolution, uninstall).
-- **M1 — Coordinator Safety**: Centralized identifier validation, ABA-safe git-ref CAS
-  locking (`refs/loom/lock`), atomic claims (`refs/loom/claims/<sha1>`), ownership
-  re-adoption, and background lease renewal (`plugins/loom/bin/loom-coord`).
-- **M2 — Remote Publication Landing Boundary**: Remote publication as the sole landing
-  authority via `plugins/loom/bin/loom-land`, atomic push-destination verification,
-  receipt binding, and untracked session coordination state.
-- **M3 — Identity Guards & PreCompact Backstop**: Raw-command identity scanning
-  (`git-identity-guard.sh`), post-command verification (`loom-verify-identity`), and
-  per-session write-ahead PreCompact backstops (`precompact-write-ahead-backstop.sh`).
-- **M4 — Local Review Orchestration**: Loom-owned review finders, deterministic findings
-  assembly (`loom-review`), and complete local review loop without external plugins.
-- **M5 — Evaluation Trust Model**: Sanitized evaluation workspaces, bounded gate reruns in
-  isolated scratch workspaces, and schema-valid evaluation recording (`loom-eval-workspace`).
-- **M6 — Executable Checks & Living Document Shape**: Foundation diagnostics (`loom doctor`),
-  mechanical documentation state validation (`validate-repository.mjs --all`), and living
-  document shape and milestone synchronization rules.
-- **M7 — Packaging Conformance & README Refresh**: Canonical MIT license, version [0.2.0] CHANGELOG,
-  CommonMark code fence tracking, supported platforms/prerequisites, multi-client installation/upgrade
-  guides, end-to-end example, tier expectations table, and 947 Bats tests snapshot.
-- **M8 — Process Cost & Repository Noise**: Paired workflow benchmark harness (`scripts/workflow-benchmark.sh`),
-  owner-selected workflow profiles and recommendations (`plugins/loom/bin/loom-profile`), and provisional
-  landing history policy with squash publication and durable tracked evidence (ADR 0028).
-- **M9 — Client Compatibility & Native App Integration**: Full five-harness matrix support across Claude Code CLI,
-  Codex CLI, Antigravity CLI, Orca host, and Herdr (`hc`) host; host evaluator delegation to isolated cold POSIX
-  workspaces (ADR 0034); cross-family evaluation invariant enforcement; and published v0.3.0 live proof with release evidence record.
+- **M0 — Baseline & Multi-Client Proof**: Reproducible local gate (`scripts/check`), four-cell hosted CI, static Claude Code / Codex packaging contracts, and verified native lifecycle (install, hook wire, helper resolution, uninstall).
+- **M1 — Coordinator Safety**: Centralized identifier validation, ABA-safe git-ref CAS locking (`refs/loom/lock`), atomic claims (`refs/loom/claims/<sha1>`), ownership re-adoption, and background lease renewal (`plugins/loom/bin/loom-coord`).
+- **M2 — Remote Publication Landing Boundary**: Remote publication as the sole landing authority via `plugins/loom/bin/loom-land`, atomic push-destination verification, receipt binding, and untracked session coordination state.
+- **M3 — Identity Guards & PreCompact Backstop**: Raw-command identity scanning (`git-identity-guard.sh`), post-command verification (`loom-verify-identity`), role-governance enforcement (`role-governance-guard.sh`), and per-session write-ahead PreCompact backstops (`precompact-write-ahead-backstop.sh`).
+- **M4 — Local Review Orchestration**: Loom-owned review finders, deterministic findings assembly (`loom-review`), and complete local review loop without external plugins.
+- **M5 — Evaluation Trust Model**: Sanitized evaluation workspaces, bounded gate reruns in isolated scratch workspaces, and schema-valid evaluation recording (`loom-eval-workspace`).
+- **M6 — Executable Checks & Living Document Shape**: Foundation diagnostics (`loom doctor`), mechanical documentation state validation (`validate-repository.mjs --all`), and living document shape and milestone synchronization rules.
+- **M7 — Packaging Conformance & README Refresh**: Canonical MIT license, `[0.2.0]` changelog, CommonMark fence tracking, multi-client install guides, and platform documentation.
+- **M8 — Process Cost & Repository Noise**: Paired workflow benchmark harness (`scripts/workflow-benchmark.sh`), risk-tiered `light` / `standard` / `strict` workflow profiles (`plugins/loom/bin/loom-profile`), and single-commit squash landing ([ADR 0028](.docs/ADR/0028-landing-history-policy.md)).
+- **M9 — Client Compatibility & Native App Integration**: Full five-harness `v0.3.0` matrix across Claude Code CLI, Codex CLI, Antigravity CLI, Orca host, and Herdr (`hc`) host; host evaluator delegation to isolated cold POSIX workspaces ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)); cross-family evaluation invariant enforcement; and published `v0.3.0` release evidence.
+- **M10 — Ergonomics, Automation & Cross-Platform Conformance (in progress)**: Landed macOS reliability & daily-use upgrades (Codex identical-root hook shim, SemVer helper resolver, non-Loom hook scoping, default single-commit squash-on-land in `loom-land`, real `light` fast lane in `loom-profile`/`loom-eval-workspace`, deterministic `loom run` CLI + `loom decide` integration, and refreshed human/agent docs). Remaining M10 work includes built-in CLI worker adapters for `loom run`, additional stack gates, multi-harness benchmarks, and Linux conformance.
 
-Authoritative design lives in [`.docs/spec/`](.docs/spec/README.md) — start with
-[`00-overview.md`](.docs/spec/00-overview.md); architecture decisions are in
-[`.docs/ADR/`](.docs/ADR/README.md); active progress is recorded in
-[`.docs/status/progress.md`](.docs/status/progress.md) and
-[`.docs/status/roadmap.md`](.docs/status/roadmap.md).
+---
 
-## Supported Platforms & Prerequisites
+## Development Check & Verifying Release Evidence
 
-- **Hosts:** macOS 14+ on Apple silicon (arm64) for v0.2.0 and v0.3.0; Ubuntu 22.04/24.04
-  x86-64 moves to v0.4.0; macOS Intel is not supported. Native Windows, PowerShell,
-  Git Bash/MSYS2, Cygwin, and WSL are unsupported.
-- **Runtime tools:** Bash 3.2+, Git 2.34+, jq 1.6+.
-- **Clients & hosts:** Claude Code >= 2.1.216; Codex CLI >= 0.144.6;
-  Antigravity CLI >= 1.4.12; plus host harnesses Orca >= 1.4.250 and Herdr
-  (`hc`) >= 0.1.16 ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)).
-  Newer client versions require release evidence per spec 10.
-- **Plugin dependencies:** none. loom declares no external plugin dependencies in its
-  manifests or catalogs; Bash, Git, and jq are system tools, and Claude Code, Codex
-  CLI, and Antigravity CLI are the supported client runtimes.
+### Repository Gate
 
-## Verifying release evidence
+Run the complete pinned gate from any working directory (on macOS, set `TMPDIR=/private/tmp` so symlinked temp dirs do not trip canonicalization checks):
 
-A release record (such as `.docs/evaluations/release-evidence/v0.2.0.json`
-or `.docs/evaluations/release-evidence/v0.3.0.json`) names sanitized logs by
-path and SHA-256. The logs live in an archive attached to the GitHub Release, not in the
-repository. A reviewer verifies the archive against the record with the commands below
-(`ARCHIVE` and `RECORD` are local paths). Verification needs no credentials and reads only
-hashes; each check is silent on success.
+```sh
+TMPDIR=/private/tmp LOOM_BATS_JOBS=4 /absolute/path/to/loom/scripts/check </dev/null
+```
+
+For fast local validation while editing docs or metadata:
+
+```sh
+node scripts/validate-repository.mjs --root /absolute/path/to/loom --all
+```
+
+The check pins `shfmt` 3.13.1, `ShellCheck` 0.11.0, `Bats` 1.13.0, `Node` 22.17.0, Claude Code 2.1.216, `Ajv` 8.17.1, `YAML` 2.8.0, `markdown-it` 14.1.0, and `github-slugger` 2.0.0. Bootstrap prerequisites are `curl` and `tar`; production requires Bash 3.2+, Git 2.34+, and jq 1.6+ (plus Node.js 22+ for `loom run` and validation). The exact supported client floors are Claude Code 2.1.216 and Codex CLI 0.144.6. In `v0.3.0`, Antigravity CLI 1.4.12, Orca host 1.4.250, and Herdr (`hc`) host 0.1.16 are additionally admitted on macOS 14+ Apple silicon ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)). 1024 Bats tests (a snapshot count, not a permanent guarantee) verify end-to-end coordination, evaluation workspaces, review finders, identity/role guards, landing, profiles, `loom run`, and role routing.
+
+The `v0.2.0` and `v0.3.0` host baseline is macOS 14+ on Apple silicon (`arm64`) only; Ubuntu 22.04/24.04 x86-64 moves to `v0.4.0` (M10), and Native Windows, PowerShell, Git Bash/MSYS2, Cygwin, and WSL are unsupported. Bash 5.x is release evidence (`bashRuns.bash5` in the release record). Live conformance records are checked in at `.docs/evaluations/release-evidence/v0.2.0.json` and `.docs/evaluations/release-evidence/v0.3.0.json`. A (platform, harness) pair is supported only with its complete release record ([spec 10](.docs/spec/10-packaging.md)).
+
+### Verifying Release Evidence
+
+A release record (such as `.docs/evaluations/release-evidence/v0.2.0.json` or `.docs/evaluations/release-evidence/v0.3.0.json`) names sanitized logs by path and SHA-256. The logs live in an archive attached to the GitHub Release, not in the repository. Verify the archive against the record with (`ARCHIVE` and `RECORD` are local paths):
 
 ```sh
 D=$(mktemp -d) && tar -xzf ARCHIVE -C "$D"
@@ -107,190 +346,4 @@ comm -23 <(jq -r '..|objects|select(has("logSha256"))|"\(.logSha256)  \(.log)"' 
   <(LC_ALL=C sort "$D/MANIFEST.sha256")                    # must print nothing
 ```
 
-## Repository layout
-
-```
-loom/                                    # this repo = loom core + client bindings
-├── .claude-plugin/marketplace.json      # Claude plugin marketplace catalog
-├── .agents/                             # Codex catalog and Antigravity client skills
-│   ├── plugins/marketplace.json
-│   └── skills/                          # Antigravity skill adapters
-├── .gemini/skills/                      # Gemini CLI skill adapters
-├── plugins/loom/                        # the shippable plugin
-│   ├── .claude-plugin/plugin.json
-│   ├── .codex-plugin/plugin.json
-│   ├── adapters/                        # compatibility matrices and installed-root bindings
-│   ├── commands/                        # /loom:run, /loom:doctor, /loom:plan, etc.
-│   ├── agents/                          # thin client adapters over roles/*.md contracts
-│   ├── roles/                           # canonical role contracts
-│   ├── finders/                         # local review finders (correctness, tests, security)
-│   ├── bin/                             # unified CLI and helpers
-│   │   ├── loom                         # top-level CLI entry point (doctor, run, decide)
-│   │   ├── loom-run.mjs                 # deterministic state-machine driver CLI
-│   │   ├── loom-doctor                  # read-only diagnostics helper
-│   │   ├── loom-profile                 # workflow profile policy & light-eligibility helper
-│   │   ├── loom-decide                  # optional SystemOne/Jev decision helper
-│   │   ├── loom-coord                   # multi-session coordination CLI
-│   │   ├── loom-land                    # remote-first landing helper
-│   │   ├── loom-review                  # local review protocol runner
-│   │   ├── loom-eval-workspace          # sanitized evaluation workspace helper
-│   │   ├── loom-launch-role             # cross-family client role launcher
-│   │   ├── loom-resolve-helper          # installed-root helper resolution
-│   │   └── loom-verify-identity         # post-commit author identity verifier
-│   ├── hooks/                           # git-identity-guard.sh, precompact-write-ahead-backstop.sh
-│   ├── schemas/                         # JSON Schemas for manifests, reviews, outputs
-│   └── skills/loom-playbook/            # templates, rubrics, conventions, gates
-├── scripts/check                        # pinned, reproducible local gate (947 Bats tests, a snapshot count)
-└── .docs/                               # loom's own design memory (dogfooding)
-```
-
-## CLI & Helper Usage
-
-Loom provides a unified CLI entry point at `plugins/loom/bin/loom` (accessible directly
-or through client commands):
-
-```sh
-# Run repository and environment diagnostics
-loom doctor [--json] [--repo <path>]
-
-# Deterministic driver loop state inspection or execution
-loom run [--repo <path>] [--profile light|standard|strict] [--json]
-
-# Optional SystemOne/Jev pre-compression and decision gates
-loom decide <skeleton-doc|skeleton-diff|loop-health|route-role> [args...]
-
-# Multi-session coordination
-loom coord lock-acquire
-loom coord claim-acquire <slice-name>
-loom coord checkpoint-write --session <id>
-loom coord lock-release
-
-# Local 3-finder code review
-loom review prepare --base <commit> --head <commit>
-loom review validate
-loom review assemble --out <path>
-
-# Sanitized evaluation workspace
-loom eval-workspace prepare --manifest <manifest.json> --out-dir <scratch>
-loom eval-workspace gate-rerun --manifest <manifest.json>
-loom eval-workspace record --output <eval-output.json>
-```
-
-## Installation & Upgrade
-
-### Claude Code
-
-```sh
-/plugin marketplace add craigeous/loom     # or: /plugin marketplace add ./loom (local checkout)
-/plugin install loom@loom
-```
-
-To upgrade, refresh the marketplace from the matching checkout or remote and
-reinstall: `/plugin uninstall loom@loom` then `/plugin install loom@loom`.
-Tracked project state under `.docs/` is untouched by upgrades.
-
-### Codex CLI
-
-Run these from a shell, pointing at a local checkout (or the remote repo):
-
-```sh
-codex plugin marketplace add /absolute/path/to/loom
-codex plugin add loom@loom
-```
-
-To upgrade, `codex plugin remove loom@loom` and add it again from the updated
-checkout. Invoke workflows as `$loom-<name>` (for example `$loom-init`,
-`$loom-run`). Syntax follows the checked-in compatibility fixtures
-(`plugins/loom/adapters/fixtures/v0.2.0/release-install/`); migration and
-unsupported-surface limits are in [spec 10](.docs/spec/10-packaging.md).
-
-### Antigravity CLI
-
-Antigravity CLI (>= 1.4.12) is verified for live conformance in v0.3.0 on macOS 14+
-Apple silicon (`.docs/evaluations/release-evidence/v0.3.0.json`,
-[ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)) and
-discovers the repository's `.agents/skills/` adapters; see
-[ADR 0027](.docs/ADR/0027-client-model-matrix-modernization-and-ambient-inheritance.md).
-Refresh by updating the checkout so the adapters match the canonical files under
-`plugins/loom/`, which they depend on. Gemini CLI (`.gemini/skills/`) remains
-unverified with no release evidence.
-
-Slash commands (Claude Code):
-
-| Command | What it does |
-|---|---|
-| `/loom:run [scope]` | the orchestrator — detect state, take scope/gates, drive the roles |
-| `/loom:doctor` | run environment and repository diagnostics |
-| `/loom:research <topic>` | one-off researcher pass |
-| `/loom:plan` | one-off planner pass |
-| `/loom:eval-plan [artifact]` | one-off independent cold-agent evaluation with controlled inputs |
-| `/loom:develop [slice]` | one-off developer pass |
-| `/loom:eval-code [slice]` | one-off independent cold-agent evaluation with controlled inputs |
-| `/loom:status` | print `.docs/` state |
-| `/loom:init` | initialize/align this repo to loom |
-
-## Example
-
-In a Git repository:
-
-```text
-/loom:init                      # classify repo, scaffold .docs/, confirm the gate
-/loom:run add-login-form        # scope = slice "add-login-form"; confirm gate (format → lint → test)
-```
-
-In Codex the same flow is `$loom-init` then `$loom-run add-login-form`. The
-orchestrator asks for scope and gate, then drives planning, independent plan
-evaluation, development, the gate, independent code evaluation, and remote
-publication. Checkpoints and failures can pause the sequence; resume by running
-`/loom:run` (or `$loom-run`) again.
-
-## Artifacts
-
-Tracked, durable project history lives in `.docs/`: `spec/`, `ADR/`, `research/`,
-`slice-plans/`, `evaluations/`, and `status/`, plus generated instruction adapters.
-Transient local coordination state (claims, checkpoints, locks) lives under
-`<git-common-dir>/loom/` (normally `.git/loom/`) and is never committed.
-
-## Expectations
-
-| Tier | Roles | Relative capability and cost |
-|---|---|---|
-| Economy | researcher | smallest/cheapest model |
-| Standard | developer, orchestrator | mid-tier model |
-| Deep review | planner, plan evaluator, code evaluator | strongest model, highest cost |
-
-Models vary by client and are resolved in your environment (ADR 0002, 0027). No
-reliable time or cost estimate is established: elapsed time and tokens depend on the
-slice size, client and model, gate duration, and retries and review rounds, which
-each add time and tokens.
-
-## Development Check
-
-Run the complete gate from any working directory with:
-
-```sh
-/absolute/path/to/loom/scripts/check
-```
-
-The check pins shfmt 3.13.1, ShellCheck 0.11.0, Bats 1.13.0, Node 22.17.0,
-Claude Code 2.1.216, Ajv 8.17.1, YAML 2.8.0, markdown-it 14.1.0, and
-github-slugger 2.0.0. Bootstrap prerequisites are `curl` and `tar`; production
-requires Bash 3.2+, Git 2.34+, and jq 1.6+. The exact supported client floors are
-Claude Code 2.1.216 and Codex CLI 0.144.6. In v0.3.0, Antigravity CLI 1.4.12,
-Orca host 1.4.250, and Herdr (`hc`) host 0.1.16 are additionally admitted on
-macOS 14+ Apple silicon (ADR 0034). 947 Bats tests (a snapshot count, not a
-permanent guarantee) verify end-to-end coordination, evaluation workspaces, review
-finders, identity guards, and role routing.
-
-The v0.2.0 and v0.3.0 host baseline is macOS 14+ on Apple silicon (arm64) only;
-Ubuntu 22.04/24.04 x86-64 moves to v0.4.0 (M10), and Native Windows, PowerShell,
-Git Bash/MSYS2, Cygwin, and WSL are unsupported. Bash 5.x is release evidence
-(`bashRuns.bash5` in the release record). Live conformance records are checked in at
-`.docs/evaluations/release-evidence/v0.2.0.json`
-and `.docs/evaluations/release-evidence/v0.3.0.json`.
-A (platform, harness) pair is supported only with its complete release record (spec 10).
-
-The preserved file
-[`.docs/evaluations/macos-dual-client-dogfood-evidence.json`](.docs/evaluations/macos-dual-client-dogfood-evidence.json)
-records a pre-release historical checkpoint (Codex role launch `infrastructure-blocked`)
-and confers no support status on its own.
+The preserved file [`.docs/evaluations/macos-dual-client-dogfood-evidence.json`](.docs/evaluations/macos-dual-client-dogfood-evidence.json) records a pre-release historical checkpoint (Codex role launch `infrastructure-blocked`) and confers no support status on its own.

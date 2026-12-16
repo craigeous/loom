@@ -5,9 +5,9 @@ description: Codex cold-subagent binding for loom's code-evaluator role — blin
 
 # loom-code-evaluator — Codex role binding
 
-**Profile:** Deep review — see the versioned compatibility matrix at
-`plugins/loom/adapters/compatibility/v0.2.0.json` for the exact `model` and
-`model_reasoning_effort`.
+**Profile:** Deep review — resolved via `loom-launch-role` from
+`plugins/loom/adapters/compatibility/v0.3.0.json` for your client's `model` and
+effort.
 
 **Installed-root bootstrap.** Resolve the physical installed plugin root by
 ascending two directories from this skill's loaded

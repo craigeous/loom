@@ -69,3 +69,15 @@ for the full counting rule, the reset rule, and the escalation-summary contract.
   [spec 03](../../../../../.docs/spec/03-artifact-lifecycle.md) (*finalize pass*)
   and [spec 08](../../../../../.docs/spec/08-playbook.md) (the curated-digest
   boundary).
+
+## Workflow profiles & landing
+
+- **Light profile** (non-spec/non-ADR changes, advisory `<= ~150` LOC) skips
+  `Plan Review` (`plan-evaluator`) and the 3-finder local review (`loom-review`)
+  while preserving the mechanical gate, independent cold cross-family code
+  evaluation + gate rerun, author-neutral commits, and verified remote landing.
+- **Standard** runs the full lifecycle; **Strict** adds advisory human pauses
+  before developer dispatch and publication.
+- **`loom-land`** defaults to single-commit squash publication (`--history squash`)
+  onto the fetched remote target branch; pass `--history granular` to preserve
+  explicit merge + finalize commits.

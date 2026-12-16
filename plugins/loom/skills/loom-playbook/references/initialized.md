@@ -59,8 +59,9 @@ After the owner picks a menu item:
    `orchestration.md` is the single source.
 
 2. The **driver loop** then runs. The single authoritative loop is
-   [`../../../commands/run.md`](../../../commands/run.md) Step 3 (steps a–g).
-   This body does **not** restate the loop — `run.md` Step 3 is authoritative.
+   [`../../loom-run/SKILL.md`](../../loom-run/SKILL.md) Procedure Step 3 (steps a–g)
+   — or run deterministically via `plugins/loom/bin/loom run`. This body does
+   **not** restate the loop — `loom-run/SKILL.md` is authoritative.
    The menu choice simply tells the loop where to start (which artifact(s) are
    in scope).
 

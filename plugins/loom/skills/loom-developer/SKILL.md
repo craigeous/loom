@@ -5,9 +5,9 @@ description: Codex cold-subagent binding for loom's developer role — implement
 
 # loom-developer — Codex role binding
 
-**Profile:** Standard — see the versioned compatibility matrix at
-`plugins/loom/adapters/compatibility/v0.2.0.json` for the exact `model` and
-`model_reasoning_effort`.
+**Profile:** Standard — resolved via `loom-launch-role` from
+`plugins/loom/adapters/compatibility/v0.3.0.json` for your client's `model` and
+effort.
 
 **Installed-root bootstrap.** Resolve the physical installed plugin root by
 ascending two directories from this skill's loaded
@@ -29,6 +29,6 @@ file contents, or gate logs.
 **Identity verification.** Before every commit command capture
 `BASE=$(git rev-parse --verify HEAD 2>/dev/null || echo unborn)`; immediately
 afterward run the verifier by its absolute resolved path
-(`loom-resolve-helper codex <this SKILL.md absolute path> loom-verify-identity`
+(`loom-resolve-helper codex|antigravity <this SKILL.md absolute path> loom-verify-identity`
 prints it): `"$VERIFY" "$BASE"`. Exit 0 continues; 1 or 2 stops the workflow. See
 `skills/loom-playbook/references/commit-convention.md` ("Verify after committing").

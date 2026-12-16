@@ -7,6 +7,11 @@ The status source of truth and decision index for building loom.
 Current milestone: M10
 
 ## Action history
+- 2026-12-16 — Updated human and agent documentation across `README.md`, `.docs/status/project-instructions.md`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `plugins/loom/skills/`, and `.docs/status/{handoff,progress,roadmap}.md` to match implemented v0.3.0 and M10 CLI/profile/landing behavior.
+- 2026-12-16 — Added deterministic `loom run` Node.js driver CLI (`plugins/loom/bin/loom-run.mjs`, 13 Bats tests in `loom-run.bats`) and wired `loom` CLI dispatch for `doctor`, `run`, and opt-in `decide` (`ba0bd1c`).
+- 2026-12-16 — Implemented differentiated `light` / `standard` / `strict` workflow profiles (`loom-profile` `policy` / `check-light`, `loom-eval-workspace --profile-light`, playbook docs; `69833a4`).
+- 2026-12-16 — Implemented ADR 0028 single-commit `--history squash` default and read-only `--verify-integrated` cleanup proof in `plugins/loom/bin/loom-land` (`9f2cf16`).
+- 2026-12-16 — Hardened hooks and resolver ergonomics: SemVer root validation (`383b989`), Codex identical-root shim detection (`5ab1ca8`), non-Loom repo hook scoping, `loom-resolve-helper` SemVer check, and Bats PTY hang fix (`3bb2a3c`).
 - 2026-11-08 — Advanced milestone marker to M10 (Cross-Platform Conformance & Production Readiness) following v0.3.0 release publication; M9 closed complete.
 - 2026-11-08 — `v0.3.0` released: candidate commit `75762af01ea9a7803bb17c27803f360fe42045f0` tagged `v0.3.0` and release evidence commit `e9b9a58` (`.docs/evaluations/release-evidence/v0.3.0.json`, ADR 0032 E1–E5, ADR 0034) committed to `main`. Live conformance proven across all five admitted harnesses on macOS 14+ Apple silicon (Claude Code CLI, Codex CLI, Antigravity CLI, Orca host, and Herdr host).
 - 2026-11-08 — M9 / v0.3.0 Slice 5 `v0.3.0-live-proof` (release conformance, schema amendment to `loom-release-evidence-v1`, repository validator `--release` option and multi-release chain validation, product version bump to 0.3.0 across manifests and toolchain contracts, launcher default release, CHANGELOG `## [0.3.0]`, v0.3.0 metadata fixtures, and offline Bats test suites) landed; passed plan evaluation Round 0 (PASS) and blind code evaluation Round 0 (PASS via OpenAI Codex `gpt-6.1-terra`); plan archived.
@@ -40,7 +45,10 @@ Current milestone: M10
 
 ## Current state
 
-- **Current activity (2026-11-08) — M10 Transition & Scope Definition:**
+- **Current activity (2026-12-16) — M10 macOS Ergonomics, Driver CLI & Doc Sync:**
+  Completed the macOS ergonomics upgrades on `main` (`ba0bd1c`): SemVer plugin version checks in hooks and `loom-resolve-helper`, Codex identical-root shim handling, non-Loom repo hook scoping, ADR 0028 single-commit `--history squash` default + `--verify-integrated` cleanup in `loom-land`, real risk-tiered `light` fast lane (`loom-profile` / `loom-eval-workspace --profile-light`), deterministic `loom run` CLI (`loom-run.mjs`) + `loom decide` dispatch, and a complete human & agent documentation overhaul across `README.md`, `CLAUDE.md`/`AGENTS.md`/`GEMINI.md`, playbook skills/gates, and living status docs. Remaining M10 focus: refreshing local macOS plugin installs, built-in worker adapters (`claude`/`codex`/`agy`) for `loom run --execute`, extra language gate templates, and deferred Linux CI.
+
+- **Prior activity (2026-11-08) — M10 Transition & Scope Definition:**
   Milestone marker advanced to M10 (Cross-Platform Conformance & Production Readiness) following v0.3.0 release publication and tag push to `origin`. Live conformance proven across all five harnesses on macOS 14+ Apple silicon. Transitioning to M10: drafting M10 problem document / research note, candidate slice selection, and first slice plan.
 
 - **Prior activity (2026-11-08) — `v0.3.0` Released and Published (ADR 0032 E1–E5, ADR 0034):**
@@ -124,7 +132,12 @@ Current milestone: M10
 
 - **Prior action (2026-10-31) — M6 slice 3 (`living-doc-shape`) Landed (Milestone M6 Complete):**
   Landed living document shape and ownership rules in `scripts/validate-repository.mjs` and `scripts/tests/repository-validation.bats`.
-  Enforces line budget (<= 150 lines) on `handoff.md`, required living doc headings uniqueness, `## Action history` with standard dated entries in `progress.md`,
+  Enforces line budget (<= 150 lines) on `handoff.md`, required living doc headings uniqueness, `## Action history
+- 2026-12-16 — Updated human and agent documentation across `README.md`, `.docs/status/project-instructions.md`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `plugins/loom/skills/`, and `.docs/status/{handoff,progress,roadmap}.md` to match implemented v0.3.0 and M10 CLI/profile/landing behavior.
+- 2026-12-16 — Added deterministic `loom run` Node.js driver CLI (`plugins/loom/bin/loom-run.mjs`, 13 Bats tests in `loom-run.bats`) and wired `loom` CLI dispatch for `doctor`, `run`, and opt-in `decide` (`ba0bd1c`).
+- 2026-12-16 — Implemented differentiated `light` / `standard` / `strict` workflow profiles (`loom-profile` `policy` / `check-light`, `loom-eval-workspace --profile-light`, playbook docs; `69833a4`).
+- 2026-12-16 — Implemented ADR 0028 single-commit `--history squash` default and read-only `--verify-integrated` cleanup proof in `plugins/loom/bin/loom-land` (`9f2cf16`).
+- 2026-12-16 — Hardened hooks and resolver ergonomics: SemVer root validation (`383b989`), Codex identical-root shim detection (`5ab1ca8`), non-Loom repo hook scoping, `loom-resolve-helper` SemVer check, and Bats PTY hang fix (`3bb2a3c`).` with standard dated entries in `progress.md`,
   roadmap milestone structure, and synchronized `Current milestone: M6` markers across `README.md`, `handoff.md`, `progress.md`, and `roadmap.md`.
   Added 8 new Bats tests (875 total repository Bats tests passing). Evaluated blind cross-family by Codex (`gpt-6.1-terra`) on Orca run `run_0067ed9dc16c` with Verdict: PASS (Round: 0). Milestone M6 is now complete.
 

@@ -58,14 +58,13 @@ Current milestone: M10
   `[x] herdr-client-adapter`, `[x] herdr-native-app-hooks`, and `[x] herdr-verification` (add support
   for Herdr and its new native application: client adapter contracts, root bindings, role launch
   mappings, event hooks, and integration verification). All three slices landed (offline fixture verification only); live Herdr and native-app execution evidence is separate owner-run work and remains outstanding.
-- [ ] **M10 — Cross-Platform Conformance & Production Readiness** (in progress):
-  - Multi-platform Linux / Ubuntu CI runner support and runtime verification (ADR 0019).
-  - Self-hosting marketplace distribution and installation automation (ADR 0006).
-  - Multi-harness paired workflow benchmarks across the five admitted clients (ADR 0028, Spec 04).
+- [ ] **M10 — Ergonomics, Automation & Cross-Platform Conformance** (in progress):
+  - Completed on `main` (2026-12-16): Codex identical-root hook shim & non-Loom hook scoping, SemVer helper resolution, ADR 0028 single-commit squash-on-land default in `loom-land`, differentiated `light` fast lane in `loom-profile`/`loom-eval-workspace`, deterministic `loom run` Node.js CLI + `loom decide` wiring (`ba0bd1c`), and unified human/agent documentation refresh.
+  - Remaining: local macOS plugin refresh + `$PATH` install guide verification; built-in CLI worker adapters (`claude`/`codex`/`agy`) for `loom run --execute`; additional stack gate templates (TS/Node, Python, Go); multi-harness paired workflow benchmarks (ADR 0028, Spec 04); self-hosting marketplace automation (ADR 0006); and multi-platform Linux / Ubuntu CI runner verification (ADR 0019).
 
-## Next: M10 Scope Definition & First Slice Planning (ADR 0033 §1)
+## Next: Built-In `loom run` Worker Adapters, Stack Gates & Linux CI
 
-Milestone M9 is complete with all five v0.3.0 slices landed and live conformance proven across Claude Code CLI, Codex CLI, Antigravity CLI, Orca host, and Herdr (`hc`) host on macOS 14+ Apple silicon. Release tag `v0.3.0` and evidence record `.docs/evaluations/release-evidence/v0.3.0.json` are published to `origin/main`. Milestone M10 begins: drafting the M10 problem document / research note, deciding candidate slices, and establishing the first M10 slice plan.
+All `v0.3.0` M9 deliverables and initial M10 macOS daily-ergonomics upgrades (`ba0bd1c` + docs refresh) are on `main`. Immediate practical priorities on macOS are refreshing local Claude/Codex plugin installs, wiring direct `claude`/`codex`/`agy` execution adapters into `loom run --execute`, and adding common stack gates, before tackling multi-harness benchmarks and deferred Linux conformance.
 
 M0 is authoritative at settled remote result `51b249e`. The program-amendment
 checkbox is prospective until its configured remote target and protected transition

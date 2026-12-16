@@ -73,14 +73,15 @@ Create the three living docs, each with a single job (field names match
 
 ---
 
-## Step D — Apply the playbook: write project `CLAUDE.md`
+## Step D — Apply the playbook: write project instructions (`CLAUDE.md` / root adapters)
 
-Per `docs-layout.md` *Project `CLAUDE.md`*: write a `CLAUDE.md` at the project
-root that:
+Per `docs-layout.md` *Project `CLAUDE.md`*: maintain `.docs/status/project-instructions.md`
+for multi-client repos and render root instruction adapters (`CLAUDE.md`, `AGENTS.md`,
+and `GEMINI.md` when used) that:
 
-- Points new agents at `.docs/spec/README.md` and `.docs/status/handoff.md` as the
+- Point new agents at `.docs/spec/README.md` and `.docs/status/handoff.md` as the
   first two reads.
-- Records the project's gate commands (filled in by Step E below).
+- Record the project's gate commands (filled in by Step E below).
 
 If a `CLAUDE.md` already exists in the (near-empty) repo it is updated, not
 clobbered — add the loom sections without removing existing content. In a true
@@ -97,7 +98,8 @@ it, not to dump everything into it.
 
 ## Step E — Establish the gate
 
-Per spec `06` *Gate establishment* and [`../gates/rust.md`](../gates/rust.md):
+Per spec `06` *Gate establishment*, [`../gates/rust.md`](../gates/rust.md), and
+[`../gates/shell.md`](../gates/shell.md):
 
 **Rust (verified gate):** If a `Cargo.toml` exists at the repo root or workspace
 root (the detection signal per `gates/rust.md`), adopt the verified Rust gate and
@@ -109,13 +111,18 @@ record these commands in the project `CLAUDE.md`:
 | lint   | `cargo clippy --all-targets -- -D warnings`   |
 | test   | `cargo test`                                  |
 
+**Shell (verified gate):** If Bash `*.sh` scripts (`#!/usr/bin/env bash` or
+`#!/bin/bash`) exist at the repo/workspace root and **no `Cargo.toml`** is present,
+adopt the verified Shell gate (`shfmt -i 4 -d -ln bash` → `shellcheck -s bash` →
+`bash -n` → `bats`) per `gates/shell.md`.
+
 **Any other / unknown stack:** The gate must be *learned* via the mechanism
 specified in [`gate-learning.md`](gate-learning.md) (inspect tooling, propose
 commands, confirm with the owner, run green once, record a new
 `gates/<stack>.md`). That body is now the single authoritative source for the
 full inspect/propose/confirm/learn procedure.
 
-For a non-Rust Greenfield, record a **marked-UNVERIFIED placeholder** in the
+For a non-Rust, non-Shell Greenfield, record a **marked-UNVERIFIED placeholder** in the
 project `CLAUDE.md` before gate-learning runs — list the proposed commands with
 an explicit `Status: UNVERIFIED — gate-learning not yet complete` notice. This
 placeholder is the **UNVERIFIED entry state** of the gate-learning lifecycle
