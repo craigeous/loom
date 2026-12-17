@@ -2393,7 +2393,7 @@ impl Validator {
     fn validate_evaluations(&mut self) {
         static RELEASE_PATH_RE: OnceLock<Regex> = OnceLock::new();
         let rel_path_re = RELEASE_PATH_RE.get_or_init(|| {
-            Regex::new(r"^release-evidence/v0\.[23]\.0(?:\.corr[0-9]+)?\.json$").unwrap()
+            Regex::new(r"^release-evidence/v0\.[234]\.0(?:\.corr[0-9]+)?\.json$").unwrap()
         });
         static COMPANION_RE: OnceLock<Regex> = OnceLock::new();
         let comp_re = COMPANION_RE

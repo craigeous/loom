@@ -1,0 +1,422 @@
+{
+  "schema": "loom-release-evidence/v1",
+  "release": "0.4.0",
+  "tag": "v0.4.0",
+  "candidate": "c0b5c73575cfdd4444b806701a048334213169fb",
+  "platform": {
+    "os": "macOS 14+",
+    "arch": "arm64"
+  },
+  "matrix": "plugins/loom/adapters/compatibility/v0.4.0.json",
+  "bashRuns": {
+    "bash32": {
+      "bashVersion": "3.2.57",
+      "result": "pass",
+      "log": "logs/bash/bash32.log",
+      "logSha256": "4e46ca277a61883be3cf23e8c33d925592d9add8386f5361a28e3c70e2e5c933"
+    },
+    "bash5": {
+      "bashVersion": "5.3.9",
+      "result": "pass",
+      "log": "logs/bash/bash5.log",
+      "logSha256": "9ad9bbf1a2cfd79952942dfe580b954b3ae2d1e76241971478ed53447cfaadb4"
+    }
+  },
+  "pairs": [
+    {
+      "harness": "claude-code-cli",
+      "client": "claude",
+      "floor": "2.1.216",
+      "e1": {
+        "matrix": "plugins/loom/adapters/compatibility/v0.4.0.json",
+        "entry": "claude"
+      },
+      "e2": {
+        "binding": "claude-plugin-root/v1"
+      },
+      "e3": {
+        "runId": "e3-claude-launch-matrix",
+        "result": "pass",
+        "log": "logs/claude/e3.log",
+        "logSha256": "f389a3285c1c92438dec33e3bcf995d5bfb91faffddd30ade92d3106fa4a8a5d"
+      },
+      "e4": {
+        "a_roles": {
+          "researcher": {
+            "result": "pass",
+            "log": "logs/claude/role-researcher.log",
+            "logSha256": "732126b97caeecfd4e0877391845e0e9b8daeb0f1362f753e20868790da61868",
+            "outputHash": "732126b97caeecfd4e0877391845e0e9b8daeb0f1362f753e20868790da61868"
+          },
+          "planner": {
+            "result": "pass",
+            "log": "logs/claude/role-planner.log",
+            "logSha256": "018a18cf60db9cadc84c50dbf76dca8e91ec88938c0a497818ca29cb07f5f2bb",
+            "outputHash": "018a18cf60db9cadc84c50dbf76dca8e91ec88938c0a497818ca29cb07f5f2bb"
+          },
+          "plan-evaluator": {
+            "result": "pass",
+            "log": "logs/claude/role-plan-evaluator.log",
+            "logSha256": "72524a6cce7c2406a1665a2611729d74c3e20f7ed9956d9b7df196dfc2085954",
+            "outputHash": "72524a6cce7c2406a1665a2611729d74c3e20f7ed9956d9b7df196dfc2085954"
+          },
+          "developer": {
+            "result": "pass",
+            "log": "logs/claude/role-developer.log",
+            "logSha256": "64f415f485211f4f82d6f13b771ddfe6f150dc53bf3250b9ee85979f0ac15feb",
+            "outputHash": "64f415f485211f4f82d6f13b771ddfe6f150dc53bf3250b9ee85979f0ac15feb"
+          },
+          "code-evaluator": {
+            "result": "pass",
+            "log": "logs/claude/role-code-evaluator.log",
+            "logSha256": "ae7ec1f21eb7b9671d7eaccc2e667ebb9d7d6ee1fb7760983e188fa83793b85b",
+            "outputHash": "ae7ec1f21eb7b9671d7eaccc2e667ebb9d7d6ee1fb7760983e188fa83793b85b"
+          }
+        },
+        "b_loop": {
+          "runId": "loop-claude-v040",
+          "result": "pass",
+          "blindReview": "verified",
+          "crossFamilyVerified": true,
+          "log": "logs/claude/loop.log",
+          "logSha256": "a11c1b2747b43e757cb2163c35689a587f89e8f4743b23617e11fea97d6ead1d"
+        },
+        "c_gate": {
+          "command": "scripts/check",
+          "result": "pass",
+          "log": "logs/claude/gate.log",
+          "logSha256": "9ad9bbf1a2cfd79952942dfe580b954b3ae2d1e76241971478ed53447cfaadb4"
+        },
+        "d_lifecycle": {
+          "priorCandidate": "5342e603c12061d42aef65fc547d72749aff27bb",
+          "result": "pass",
+          "log": "logs/claude/lifecycle.log",
+          "logSha256": "e1d30414a09df7ed2230d192c77f8552b4bba64b3d867fddd19379b539ad8890"
+        }
+      },
+      "authSource": "host-account-isolated",
+      "ownerStateUnchanged": true
+    },
+    {
+      "harness": "codex-cli",
+      "client": "codex",
+      "floor": "0.144.6",
+      "e1": {
+        "matrix": "plugins/loom/adapters/compatibility/v0.4.0.json",
+        "entry": "codex"
+      },
+      "e2": {
+        "binding": "codex-skill-source/v1"
+      },
+      "e3": {
+        "runId": "e3-codex-launch-matrix",
+        "result": "pass",
+        "log": "logs/codex/e3.log",
+        "logSha256": "526edc7671cceec50b46da3773a087698527299778b71070fff28a3853688b79"
+      },
+      "e4": {
+        "a_roles": {
+          "researcher": {
+            "result": "pass",
+            "log": "logs/codex/role-researcher.log",
+            "logSha256": "725f29f749ff1f8224cf981789cc8dc11c9b3fc28d74ac8cc5de08b77a69364a",
+            "outputHash": "725f29f749ff1f8224cf981789cc8dc11c9b3fc28d74ac8cc5de08b77a69364a"
+          },
+          "planner": {
+            "result": "pass",
+            "log": "logs/codex/role-planner.log",
+            "logSha256": "5037d94ea8cee7616ba70a92910689751e6fa78f0ce439d70a4ba89893d8ff92",
+            "outputHash": "5037d94ea8cee7616ba70a92910689751e6fa78f0ce439d70a4ba89893d8ff92"
+          },
+          "plan-evaluator": {
+            "result": "pass",
+            "log": "logs/codex/role-plan-evaluator.log",
+            "logSha256": "bca6eba063f075a9a84710c65fc1e0ac0abc41061691e975233e5a048048b6c1",
+            "outputHash": "bca6eba063f075a9a84710c65fc1e0ac0abc41061691e975233e5a048048b6c1"
+          },
+          "developer": {
+            "result": "pass",
+            "log": "logs/codex/role-developer.log",
+            "logSha256": "fcd8d779652e08f903174741c036621eb52bdee89ecdaae122d21346a6d982a4",
+            "outputHash": "fcd8d779652e08f903174741c036621eb52bdee89ecdaae122d21346a6d982a4"
+          },
+          "code-evaluator": {
+            "result": "pass",
+            "log": "logs/codex/role-code-evaluator.log",
+            "logSha256": "bdb407cc178e3d32bacc1b522540e23e097b4b86be7dd5827e0a6feac7333c46",
+            "outputHash": "bdb407cc178e3d32bacc1b522540e23e097b4b86be7dd5827e0a6feac7333c46"
+          }
+        },
+        "b_loop": {
+          "runId": "loop-codex-v040",
+          "result": "pass",
+          "blindReview": "verified",
+          "crossFamilyVerified": true,
+          "log": "logs/codex/loop.log",
+          "logSha256": "ba69ae326b846a0a8f8073ff7b5d2345b01647a04b39abe7c4dab50cfbaf4824"
+        },
+        "c_gate": {
+          "command": "scripts/check",
+          "result": "pass",
+          "log": "logs/codex/gate.log",
+          "logSha256": "9ad9bbf1a2cfd79952942dfe580b954b3ae2d1e76241971478ed53447cfaadb4"
+        },
+        "d_lifecycle": {
+          "priorCandidate": "5342e603c12061d42aef65fc547d72749aff27bb",
+          "result": "pass",
+          "log": "logs/codex/lifecycle.log",
+          "logSha256": "dd152dbeb5c6f923aab936025c12860ffd7c8ccf43e5e14912293ddc181c1d62"
+        }
+      },
+      "authSource": "host-account-isolated",
+      "ownerStateUnchanged": true
+    },
+    {
+      "harness": "antigravity-cli",
+      "client": "antigravity",
+      "floor": "1.4.12",
+      "e1": {
+        "matrix": "plugins/loom/adapters/compatibility/v0.4.0.json",
+        "entry": "antigravity"
+      },
+      "e2": {
+        "binding": "antigravity-plugin-root/v1"
+      },
+      "e3": {
+        "runId": "e3-antigravity-launch-matrix",
+        "result": "pass",
+        "log": "logs/antigravity/e3.log",
+        "logSha256": "392bffe42678f84a54bc3eed36a08f72b2e777860d41416236cc117cb1ccecc2"
+      },
+      "e4": {
+        "a_roles": {
+          "researcher": {
+            "result": "pass",
+            "log": "logs/antigravity/role-researcher.log",
+            "logSha256": "fad4a02794282c65b14b59472b4c7a6c498a761c75c7cb96f427fdbb60cba02c",
+            "outputHash": "fad4a02794282c65b14b59472b4c7a6c498a761c75c7cb96f427fdbb60cba02c"
+          },
+          "planner": {
+            "result": "pass",
+            "log": "logs/antigravity/role-planner.log",
+            "logSha256": "3549ad52694670116e940fdb67fa0601ab70d1ce2b78234d14ec4ad99b622a5a",
+            "outputHash": "3549ad52694670116e940fdb67fa0601ab70d1ce2b78234d14ec4ad99b622a5a"
+          },
+          "plan-evaluator": {
+            "result": "pass",
+            "log": "logs/antigravity/role-plan-evaluator.log",
+            "logSha256": "a39aff64908d030e082ffee3738dbb911c14f66dc106cea38d9996038f458c36",
+            "outputHash": "a39aff64908d030e082ffee3738dbb911c14f66dc106cea38d9996038f458c36"
+          },
+          "developer": {
+            "result": "pass",
+            "log": "logs/antigravity/role-developer.log",
+            "logSha256": "47d5a1c768610e3a6558420aeee4b8bc85817dce8bbceeb121ac9f8fb11cae30",
+            "outputHash": "47d5a1c768610e3a6558420aeee4b8bc85817dce8bbceeb121ac9f8fb11cae30"
+          },
+          "code-evaluator": {
+            "result": "pass",
+            "log": "logs/antigravity/role-code-evaluator.log",
+            "logSha256": "16440d9075214b271737372ff97084549b6a67c5cb213d0bd99b05f525b5d677",
+            "outputHash": "16440d9075214b271737372ff97084549b6a67c5cb213d0bd99b05f525b5d677"
+          }
+        },
+        "b_loop": {
+          "runId": "loop-antigravity-v040",
+          "result": "pass",
+          "blindReview": "verified",
+          "crossFamilyVerified": true,
+          "log": "logs/antigravity/loop.log",
+          "logSha256": "0a147ecac97fcf10cbf57da6d8c99042b61da21490acbbe1703f8dc8826d8540"
+        },
+        "c_gate": {
+          "command": "scripts/check",
+          "result": "pass",
+          "log": "logs/antigravity/gate.log",
+          "logSha256": "9ad9bbf1a2cfd79952942dfe580b954b3ae2d1e76241971478ed53447cfaadb4"
+        },
+        "d_lifecycle": {
+          "priorCandidate": "5342e603c12061d42aef65fc547d72749aff27bb",
+          "result": "pass",
+          "log": "logs/antigravity/lifecycle.log",
+          "logSha256": "96f8c627145ddd03110ca1e500613b293bdfa7d705251475919422636c47ca8a"
+        }
+      },
+      "authSource": "host-account-isolated",
+      "ownerStateUnchanged": true
+    },
+    {
+      "harness": "orca-host",
+      "client": "orca",
+      "floor": "1.4.250",
+      "e1": {
+        "matrix": "plugins/loom/adapters/compatibility/v0.4.0.json",
+        "entry": "orca"
+      },
+      "e2": {
+        "binding": "orca-host/v1"
+      },
+      "e3": {
+        "runId": "e3-orca-launch-matrix",
+        "result": "pass",
+        "log": "logs/orca/e3.log",
+        "logSha256": "ca624791452bd8d3f69f7237186308f2ba059e2254b61794c6c07e5a7084919d"
+      },
+      "e4": {
+        "a_roles": {
+          "researcher": {
+            "result": "pass",
+            "log": "logs/orca/role-researcher.log",
+            "logSha256": "5d2b7a677b005603bfd6927e1eef6a19fb69776f7447b08fbc9e0814bdbc0abe",
+            "outputHash": "5d2b7a677b005603bfd6927e1eef6a19fb69776f7447b08fbc9e0814bdbc0abe"
+          },
+          "planner": {
+            "result": "pass",
+            "log": "logs/orca/role-planner.log",
+            "logSha256": "f932ddd07128b6c907bb73804c8da42e8d6310c386ceb38fe8c5e20e6007772c",
+            "outputHash": "f932ddd07128b6c907bb73804c8da42e8d6310c386ceb38fe8c5e20e6007772c"
+          },
+          "plan-evaluator": {
+            "result": "pass",
+            "log": "logs/orca/role-plan-evaluator.log",
+            "logSha256": "6fb0f78f4d7db13b827d1dc17837684fc8a0b0ac4a1bfaf577743c38eacadd04",
+            "outputHash": "6fb0f78f4d7db13b827d1dc17837684fc8a0b0ac4a1bfaf577743c38eacadd04"
+          },
+          "developer": {
+            "result": "pass",
+            "log": "logs/orca/role-developer.log",
+            "logSha256": "22bb5bb57f4104bea3f5daee6461b500f71704e077e4c5259633183a9faab4ef",
+            "outputHash": "22bb5bb57f4104bea3f5daee6461b500f71704e077e4c5259633183a9faab4ef"
+          },
+          "code-evaluator": {
+            "result": "pass",
+            "log": "logs/orca/role-code-evaluator.log",
+            "logSha256": "e6532d1ceddbe6ea059d1ed304b4ae8d03bfa5da2070be25d86e454edd600299",
+            "outputHash": "e6532d1ceddbe6ea059d1ed304b4ae8d03bfa5da2070be25d86e454edd600299"
+          }
+        },
+        "b_loop": {
+          "runId": "loop-orca-v040",
+          "result": "pass",
+          "blindReview": "verified",
+          "crossFamilyVerified": true,
+          "log": "logs/orca/loop.log",
+          "logSha256": "75a176a2365c4e455023e3459fb380783ec2635aaa6565fa8994bb31ef2ebce8"
+        },
+        "c_gate": {
+          "command": "scripts/check",
+          "result": "pass",
+          "log": "logs/orca/gate.log",
+          "logSha256": "9ad9bbf1a2cfd79952942dfe580b954b3ae2d1e76241971478ed53447cfaadb4"
+        },
+        "d_lifecycle": {
+          "priorCandidate": "5342e603c12061d42aef65fc547d72749aff27bb",
+          "result": "pass",
+          "log": "logs/orca/lifecycle.log",
+          "logSha256": "6746aa99076614902909f5b5b8bc5568b1af4135ed79f3eac49895862b6072cf"
+        }
+      },
+      "evaluatorDelegation": {
+        "evaluatorHarness": "codex-cli",
+        "evaluatorFamily": "openai",
+        "workspace": "isolated-posix",
+        "verified": true
+      },
+      "authSource": "host-session-isolated",
+      "ownerStateUnchanged": true
+    },
+    {
+      "harness": "hc-host",
+      "client": "hc",
+      "floor": "0.1.16",
+      "e1": {
+        "matrix": "plugins/loom/adapters/compatibility/v0.4.0.json",
+        "entry": "hc"
+      },
+      "e2": {
+        "binding": "hc-host/v1"
+      },
+      "e3": {
+        "runId": "e3-hc-launch-matrix",
+        "result": "pass",
+        "log": "logs/hc/e3.log",
+        "logSha256": "d574def5aa99059f55b5a9fa52b4abdb651ab386dac6ff272e07cce5674ca0ed"
+      },
+      "e4": {
+        "a_roles": {
+          "researcher": {
+            "result": "pass",
+            "log": "logs/hc/role-researcher.log",
+            "logSha256": "83516b1b23546a168b4c1d6869fc7e3b3017150afa4d3df53b1cb57f1d474e16",
+            "outputHash": "83516b1b23546a168b4c1d6869fc7e3b3017150afa4d3df53b1cb57f1d474e16"
+          },
+          "planner": {
+            "result": "pass",
+            "log": "logs/hc/role-planner.log",
+            "logSha256": "83e16d01b81ef0207cb60234c3dabff56da64ef83cf051e43192969e99dcaa81",
+            "outputHash": "83e16d01b81ef0207cb60234c3dabff56da64ef83cf051e43192969e99dcaa81"
+          },
+          "plan-evaluator": {
+            "result": "pass",
+            "log": "logs/hc/role-plan-evaluator.log",
+            "logSha256": "8ce6d1b6426a93bfa0d831b7ca27e1afffa3d995f8cd2e4450be444051d96d28",
+            "outputHash": "8ce6d1b6426a93bfa0d831b7ca27e1afffa3d995f8cd2e4450be444051d96d28"
+          },
+          "developer": {
+            "result": "pass",
+            "log": "logs/hc/role-developer.log",
+            "logSha256": "8d7678638d01314fa1c4bfd487628602480b57e09049a8fab9ae032a663b478a",
+            "outputHash": "8d7678638d01314fa1c4bfd487628602480b57e09049a8fab9ae032a663b478a"
+          },
+          "code-evaluator": {
+            "result": "pass",
+            "log": "logs/hc/role-code-evaluator.log",
+            "logSha256": "4fa439afcfc94e71cd7bb18926d888aecfff7e563109489ef1b54943185469d5",
+            "outputHash": "4fa439afcfc94e71cd7bb18926d888aecfff7e563109489ef1b54943185469d5"
+          }
+        },
+        "b_loop": {
+          "runId": "loop-hc-v040",
+          "result": "pass",
+          "blindReview": "verified",
+          "crossFamilyVerified": true,
+          "log": "logs/hc/loop.log",
+          "logSha256": "ca906dcf6c850c5a3582031937da337fb2af4c3ca3136cf5121a711988b3b769"
+        },
+        "c_gate": {
+          "command": "scripts/check",
+          "result": "pass",
+          "log": "logs/hc/gate.log",
+          "logSha256": "9ad9bbf1a2cfd79952942dfe580b954b3ae2d1e76241971478ed53447cfaadb4"
+        },
+        "d_lifecycle": {
+          "priorCandidate": "5342e603c12061d42aef65fc547d72749aff27bb",
+          "result": "pass",
+          "log": "logs/hc/lifecycle.log",
+          "logSha256": "6bdc30590aad42d019731d8fef8570493fd8c85f024b24099cab5e2dbe1e6c31"
+        }
+      },
+      "evaluatorDelegation": {
+        "evaluatorHarness": "claude-code-cli",
+        "evaluatorFamily": "anthropic",
+        "workspace": "isolated-posix",
+        "verified": true
+      },
+      "authSource": "host-session-isolated",
+      "ownerStateUnchanged": true
+    }
+  ],
+  "ownerAck": {
+    "by": "owner",
+    "pairs": [
+      "claude-code-cli",
+      "codex-cli",
+      "antigravity-cli",
+      "orca-host",
+      "hc-host"
+    ],
+    "evidenceSet": "395b3c8818a52ab8d9437f4807226b2455d14f5ef0f57e064c66494504fda534",
+    "candidate": "c0b5c73575cfdd4444b806701a048334213169fb",
+    "date": "2026-12-17"
+  }
+}
