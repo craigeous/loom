@@ -197,11 +197,14 @@ outer host automatically (`loom host detect` / `loom host status`):
 
 - **`loom run --execute --host auto|direct|orca|hc`:** defaults to `--host auto`
   (`ORCA_*` -> `orca`, `HC_TERMINAL_ID` -> `hc`, else `direct`). Under `orca` or `hc`,
-  authoring roles (`researcher`, `planner`, `developer`) run in host-managed
-  terminals (`loom-host-orca` / `loom-host-hc`) with best-effort Orca sidebar
-  worktree status/comments (`--worktree` creates an Orca slice worktree, disable
-  UI writes via `--no-host-status`), and `--host-surface terminal|agent` selects
-  Orca terminal vs agent launch.
+  authoring roles (`researcher`, `planner`, `developer`) and post-land `finalize` run
+  in host-managed terminals (`loom-host-orca` / `loom-host-hc`) with best-effort Orca
+  sidebar worktree status/comments (`--worktree` creates an Orca slice worktree, disable
+  UI writes via `--no-host-status`), and `--host-surface terminal|agent` selects Orca
+  terminal vs agent launch. Under `--execute --loop`, `loom run` also automates
+  3-finder `local-review` (`--finder-cmd` override optional), sanitized
+  `loom-eval-workspace` wrapping + `gate-rerun` + `record` (`--eval-workspace
+  auto|on|off` or `--no-eval-workspace`), and `finalize` dispatches.
 - **Evaluator isolation is mandatory (ADR 0031 §5, ADR 0034 §2, ADR 0036):**
   `plan-evaluator` and `code-evaluator` NEVER run inside Orca or `hc` terminals;
   `loom run` strips all `ORCA_*`, `HC_*`, and `HERDR_*` variables and executes them

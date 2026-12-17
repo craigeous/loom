@@ -35,6 +35,9 @@ const USAGE: &str = "usage: loom run [options]
   --finalize <cmd>           Finalizer command for managed loom-land publication
   --claimed-gate <gate>      Claimed gate (repeatable: all, plan-approval, publish)
   --approve-pause            Advance past an advisory or claimed gate pause
+  --eval-workspace <mode>    Sanitized evaluator workspace: auto|on|off (default: auto)
+  --no-eval-workspace        Alias for --eval-workspace off
+  --finder-cmd <cmd>         Shell command to run each 3-finder local-review pass
   --decide                   Run opt-in loom-decide loop-health / route-role gates
   --require-decide           Fail closed if loom-decide is disabled or rejects
   --execute                  Execute actions instead of dry-run planning
@@ -81,6 +84,21 @@ fn is_valid_host_surface(s: &str) -> bool {
     matches!(s, "terminal" | "agent")
 }
 
+fn is_valid_eval_workspace(s: &str) -> bool {
+    matches!(s, "auto" | "on" | "off")
+}
+
+fn use_eval_workspace(opts: &RunOpts, role: &str, artifact_path: &str) -> bool {
+    if !matches!(role, "code-evaluator" | "plan-evaluator") || artifact_path.is_empty() {
+        return false;
+    }
+    match opts.eval_workspace.as_str() {
+        "on" => true,
+        "off" => false,
+        _ => opts.worker_cmd.is_none(),
+    }
+}
+
 fn parse_pos_int_range(raw: &str, max: u32) -> Option<u32> {
     if raw.is_empty() || raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -115,6 +133,8 @@ struct RunOpts {
     finalize: Option<String>,
     claimed_gates: HashSet<String>,
     approve_pause: bool,
+    eval_workspace: String,
+    finder_cmd: Option<String>,
     decide: bool,
     require_decide: bool,
     execute: bool,
@@ -148,6 +168,8 @@ fn parse_args(argv: &[String]) -> RunOpts {
         finalize: None,
         claimed_gates: HashSet::new(),
         approve_pause: false,
+        eval_workspace: "auto".to_string(),
+        finder_cmd: None,
         decide: false,
         require_decide: false,
         execute: false,
@@ -255,6 +277,15 @@ fn parse_args(argv: &[String]) -> RunOpts {
                 opts.claimed_gates.insert(need_val("--claimed-gate"));
             }
             "--approve-pause" => opts.approve_pause = true,
+            "--eval-workspace" => {
+                let v = need_val("--eval-workspace");
+                if !is_valid_eval_workspace(&v) {
+                    fail_usage(&format!("invalid --eval-workspace: {v}"));
+                }
+                opts.eval_workspace = v;
+            }
+            "--no-eval-workspace" => opts.eval_workspace = "off".to_string(),
+            "--finder-cmd" => opts.finder_cmd = Some(need_val("--finder-cmd")),
             "--decide" => opts.decide = true,
             "--require-decide" => {
                 opts.require_decide = true;
@@ -1174,6 +1205,444 @@ fn argv_to_shell_line(argv: &[String]) -> String {
         .join(" ")
 }
 
+fn build_finalize_brief(artifact_path: &str, slice_stem: &str) -> String {
+    let label = if slice_stem.is_empty() {
+        "slice"
+    } else {
+        slice_stem
+    };
+    let archive_dest = format!(".docs/slice-plans/archive/{label}.md");
+    format!(
+        "Role: developer (finalize pass). Verify integration on target branch, archive '{artifact_path}' to '{archive_dest}' if still in '.docs/slice-plans/', update '.docs/status/progress.md', '.docs/status/handoff.md', and '.docs/status/roadmap.md', commit changes author-neutrally per ADR 0003, and return a concise status summary."
+    )
+}
+
+fn build_finder_brief(
+    finder_id: &str,
+    run_dir: &Path,
+    prompt_path: &Path,
+    out_path: &Path,
+) -> String {
+    format!(
+        "Finder: {finder_id}. Follow '{}' strictly. Inspect only '{}', '{}', and '{}'. Write one complete valid loom-local-review-findings/v1 JSON object to '{}' and do not edit any other file.",
+        prompt_path.display(),
+        run_dir.join("manifest.json").display(),
+        run_dir.join("diff.patch").display(),
+        run_dir.join("source").display(),
+        out_path.display(),
+    )
+}
+
+fn build_eval_workspace_brief(
+    role: &str,
+    eval_type: &str,
+    run_dir: &Path,
+    verdict_file: &Path,
+    artifact_path: &str,
+    review_mode: &str,
+) -> String {
+    let mut b = format!(
+        "Role: {role}. Follow plugins/loom/roles/{role}.md and evaluate inside the sanitized workspace '{}' (artifact: '{artifact_path}', type: {eval_type}). Read '{}' and inspect read-only 'inputs/' and 'source/'.",
+        run_dir.display(),
+        run_dir.join("manifest.json").display(),
+    );
+    if eval_type == "code" {
+        b.push_str(&format!(
+            " Review mode: {review_mode}. Reference the latest gate rerun evidence under '{}' (do not mutate the checkout or source/).",
+            run_dir.join("reruns").display(),
+        ));
+    }
+    b.push_str(&format!(
+        " Write one schema-valid loom-eval-verdict/v1 JSON object to '{}'.",
+        verdict_file.display()
+    ));
+    b
+}
+
+struct AuthoringDispatchResult {
+    exit_code: i32,
+    stderr: String,
+    dispatch_mode: &'static str,
+    host_handle: Option<String>,
+    host_address: Option<String>,
+    host_cleanup: Option<bool>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_authoring_step(
+    resolved_host: &str,
+    opts: &RunOpts,
+    fresh: &RepoContext,
+    role: &str,
+    slice_stem: &str,
+    step: usize,
+    worker_argv: &[String],
+    native_spec: Option<&crate::launch_role::ResolvedRoleLaunch>,
+    worker_brief: &str,
+    worker_env: &[(&str, &str)],
+) -> AuthoringDispatchResult {
+    if resolved_host == "orca" {
+        let wt_sel = format!("path:{}", fresh.repo_root.display());
+        let mut rc_sentinel: Option<PathBuf> = None;
+        let launch_res = if opts.host_surface == "agent"
+            && let Some(spec) = native_spec
+        {
+            let effort_opt = (!spec.effort.is_empty()).then_some(spec.effort.as_str());
+            crate::host_orca::launch_agent(
+                &wt_sel,
+                role,
+                &spec.client,
+                Some(&spec.model),
+                effort_opt,
+                Some(worker_brief),
+                "terminal",
+            )
+        } else {
+            let raw_cmd = match opts.worker_cmd.as_deref() {
+                Some(c) => c.to_string(),
+                None => argv_to_shell_line(worker_argv),
+            };
+            let rc_path = fresh
+                .state_dir
+                .join(format!("orca-exit-{}-{step}.rc", std::process::id()));
+            let _ = fs::create_dir_all(&fresh.state_dir);
+            let _ = fs::remove_file(&rc_path);
+            let cmd_line = format!(
+                "( {} ); _loom_rc=$?; printf '%s' \"$_loom_rc\" > {}; exit \"$_loom_rc\"",
+                raw_cmd.trim_end(),
+                crate::host::sh_quote(&rc_path.to_string_lossy())
+            );
+            rc_sentinel = Some(rc_path);
+            let title = if slice_stem.is_empty() {
+                format!("loom:{role}")
+            } else {
+                format!("loom:{role}:{slice_stem}")
+            };
+            crate::host_orca::launch_terminal(&wt_sel, role, &title, &cmd_line, worker_env)
+        };
+        match launch_res {
+            Err(e) => {
+                if let Some(ref p) = rc_sentinel {
+                    let _ = fs::remove_file(p);
+                }
+                AuthoringDispatchResult {
+                    exit_code: 1,
+                    stderr: e,
+                    dispatch_mode: "host-orca",
+                    host_handle: None,
+                    host_address: None,
+                    host_cleanup: None,
+                }
+            }
+            Ok(lv) => {
+                let handle = lv
+                    .get("handle")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let wait_res = crate::host_orca::wait_handle(&handle, opts.worker_timeout);
+                let sentinel_ec = rc_sentinel.as_ref().and_then(|p| {
+                    let parsed = fs::read_to_string(p)
+                        .ok()
+                        .and_then(|s| s.trim().parse::<i64>().ok());
+                    let _ = fs::remove_file(p);
+                    parsed
+                });
+                let (mut code, mut stderr) = match wait_res {
+                    Ok(wv) => {
+                        let wait_ec = wv
+                            .get("result")
+                            .and_then(|r| r.get("wait"))
+                            .and_then(|w| w.get("exitCode"))
+                            .and_then(Value::as_i64)
+                            .or_else(|| {
+                                wv.get("result")
+                                    .and_then(|r| r.get("exitCode"))
+                                    .and_then(Value::as_i64)
+                            });
+                        let effective_ec =
+                            match (wait_ec, sentinel_ec) {
+                                (Some(n), _) if n != 0 => Some(n),
+                                (_, Some(n)) if n != 0 => Some(n),
+                                (Some(n), _) => Some(n),
+                                (None, Some(n)) => Some(n),
+                                (None, None) => crate::host_orca::status_handle(&handle)
+                                    .ok()
+                                    .and_then(|st| {
+                                        st.exit_cause
+                                            .as_str()
+                                            .filter(|k| *k != "unknown")
+                                            .map(|_| 0)
+                                    }),
+                            };
+                        match effective_ec {
+                            Some(n) if n != 0 => (
+                                n as i32,
+                                format!("orca worker handle '{handle}' exited with code {n}"),
+                            ),
+                            _ => (0, String::new()),
+                        }
+                    }
+                    Err((c, m)) => {
+                        if let Some(n) = sentinel_ec
+                            && n != 0
+                        {
+                            (
+                                n as i32,
+                                format!("orca worker handle '{handle}' exited with code {n}"),
+                            )
+                        } else {
+                            (c, m)
+                        }
+                    }
+                };
+                let end_res = crate::host_orca::end_handle(&handle);
+                let cleanup_ok = end_res.is_ok();
+                if let Err(ce) = end_res
+                    && code == 0
+                {
+                    code = 2;
+                    stderr = format!("orca handle cleanup failed: {ce}");
+                }
+                AuthoringDispatchResult {
+                    exit_code: code,
+                    stderr,
+                    dispatch_mode: "host-orca",
+                    host_handle: Some(handle),
+                    host_address: None,
+                    host_cleanup: Some(cleanup_ok),
+                }
+            }
+        }
+    } else if resolved_host == "hc" {
+        let term_name = make_hc_term_name(role, step);
+        let hc_argv = match opts.worker_cmd.as_deref() {
+            Some(c) => vec!["/bin/sh".to_string(), "-c".to_string(), c.to_string()],
+            None => worker_argv.to_vec(),
+        };
+        let slice_opt = (!slice_stem.is_empty()).then_some(slice_stem);
+        match crate::host_hc::launch_terminal(
+            &term_name,
+            role,
+            &fresh.repo_root,
+            slice_opt,
+            &[],
+            worker_env,
+            &hc_argv,
+            false,
+            false,
+        ) {
+            Err(e) => AuthoringDispatchResult {
+                exit_code: 1,
+                stderr: e,
+                dispatch_mode: "host-hc",
+                host_handle: None,
+                host_address: None,
+                host_cleanup: None,
+            },
+            Ok(lv) => {
+                let addr = lv
+                    .get("address")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
+                let (mut code, mut stderr) =
+                    match crate::host_hc::wait_terminal(&term_name, opts.worker_timeout) {
+                        Ok(_) => {
+                            if let Ok(st) = crate::host_hc::status_terminal(&term_name)
+                                && let Some(ec) = st.exit_code.as_i64()
+                                && ec != 0
+                            {
+                                (
+                                    ec as i32,
+                                    format!("hc terminal '{term_name}' exited with code {ec}"),
+                                )
+                            } else {
+                                (0, String::new())
+                            }
+                        }
+                        Err((c, m)) => (c, m),
+                    };
+                let end_res = crate::host_hc::end_terminal(&term_name);
+                let cleanup_ok = end_res.is_ok();
+                if let Err(ce) = end_res
+                    && code == 0
+                {
+                    code = 2;
+                    stderr = format!("hc terminal cleanup failed: {ce}");
+                }
+                AuthoringDispatchResult {
+                    exit_code: code,
+                    stderr,
+                    dispatch_mode: "host-hc",
+                    host_handle: Some(term_name),
+                    host_address: addr,
+                    host_cleanup: Some(cleanup_ok),
+                }
+            }
+        }
+    } else {
+        let (code, stderr) = run_command_direct(
+            opts.worker_cmd.as_deref(),
+            worker_argv,
+            &fresh.repo_root,
+            worker_env,
+            false,
+        );
+        AuthoringDispatchResult {
+            exit_code: code,
+            stderr,
+            dispatch_mode: "direct",
+            host_handle: None,
+            host_address: None,
+            host_cleanup: None,
+        }
+    }
+}
+
+fn capture_gate_evidence(
+    repo_root: &Path,
+    state_dir: &Path,
+    slice_stem: &str,
+    head_sha: &str,
+    effective_gate: Option<&str>,
+) -> Result<PathBuf, (i32, String)> {
+    let ev_dir = state_dir.join("gate-evidence");
+    fs::create_dir_all(&ev_dir)
+        .map_err(|e| (1, format!("cannot create gate-evidence dir: {e}")))?;
+    let label = if slice_stem.is_empty() {
+        "slice"
+    } else {
+        slice_stem
+    };
+    let short_head = &head_sha[..head_sha.len().min(12)];
+    let ev_path = ev_dir.join(format!("{label}-{short_head}.txt"));
+
+    if let Some(cmd) = effective_gate {
+        let out = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(cmd)
+            .current_dir(repo_root)
+            .stdin(Stdio::null())
+            .env("LOOM_ALLOW_ORCHESTRATOR_GATE", "1")
+            .output()
+            .map_err(|e| (1, e.to_string()))?;
+        let code = out.status.code().unwrap_or(1);
+        let stdout_s = String::from_utf8_lossy(&out.stdout);
+        let stderr_s = String::from_utf8_lossy(&out.stderr);
+        let body = format!(
+            "gate={cmd}\nhead={head_sha}\nexit={code}\n--- stdout ---\n{stdout_s}\n--- stderr ---\n{stderr_s}\n"
+        );
+        fs::write(&ev_path, body.as_bytes())
+            .map_err(|e| (1, format!("cannot write gate evidence: {e}")))?;
+        if code != 0 {
+            return Err((code, stderr_s.trim().to_string()));
+        }
+    } else {
+        let body = format!("gate=none\nhead={head_sha}\nexit=0\n");
+        fs::write(&ev_path, body.as_bytes())
+            .map_err(|e| (1, format!("cannot write gate evidence: {e}")))?;
+    }
+    Ok(ev_path)
+}
+
+fn has_bootstrap_hold(state_dir: &Path) -> bool {
+    for cand in [
+        state_dir.join("bootstrap-phase"),
+        state_dir.join("state/bootstrap-phase"),
+    ] {
+        if let Ok(meta) = fs::symlink_metadata(&cand)
+            && meta.is_file()
+            && !meta.file_type().is_symlink()
+        {
+            let raw = fs::read_to_string(&cand).unwrap_or_default();
+            let phase: String = raw
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            return phase != "active";
+        }
+    }
+    false
+}
+
+fn update_artifact_status_atomic(path: &Path, new_status: &str) -> Result<(), String> {
+    let raw =
+        fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let mut out = String::with_capacity(raw.len() + 32);
+    let mut replaced = false;
+    for chunk in raw.split_inclusive('\n') {
+        if !replaced && chunk.starts_with("Status: ") {
+            out.push_str("Status: ");
+            out.push_str(new_status);
+            if chunk.ends_with('\n') {
+                out.push('\n');
+            }
+            replaced = true;
+        } else {
+            out.push_str(chunk);
+        }
+    }
+    if !replaced {
+        return Err(format!("missing Status: line in {}", path.display()));
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let tmp = parent.join(format!(".loom-status-{}.tmp", std::process::id()));
+    let orig_perms = fs::metadata(path).map(|m| m.permissions()).ok();
+    fs::write(&tmp, out.as_bytes()).map_err(|e| e.to_string())?;
+    if let Some(p) = orig_perms {
+        let _ = fs::set_permissions(&tmp, p);
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+fn git_add_commit(repo_root: &Path, rel_paths: &[&str], msg: &str) -> Result<(), String> {
+    let mut add_args = vec!["add", "--"];
+    add_args.extend(rel_paths.iter().copied());
+    let add_res = run_git(repo_root, &add_args);
+    if add_res.code != 0 {
+        return Err(format!("git add failed: {}", add_res.stderr));
+    }
+    let diff = run_git(repo_root, &["diff", "--cached", "--quiet"]);
+    if diff.code == 0 {
+        return Ok(());
+    }
+    let commit_res = run_git(repo_root, &["commit", "-q", "-m", msg]);
+    if commit_res.code != 0 {
+        return Err(format!("git commit failed: {}", commit_res.stderr));
+    }
+    Ok(())
+}
+
+fn clean_eval_workspace(bin_dir: &Path, eval_dir: &str, repo_str: &str) {
+    let args = vec![
+        "clean".to_string(),
+        eval_dir.to_string(),
+        "--repo".to_string(),
+        repo_str.to_string(),
+    ];
+    let _ = run_sibling_helper(bin_dir, "loom-eval-workspace", &args);
+}
+
+fn clean_review_run(bin_dir: &Path, run_id: &str, repo_str: &str) {
+    if run_id.is_empty() {
+        return;
+    }
+    let args = vec![
+        "clean".to_string(),
+        run_id.to_string(),
+        "--repo".to_string(),
+        repo_str.to_string(),
+    ];
+    let _ = run_sibling_helper(bin_dir, "loom-review", &args);
+}
+
 fn run_command_direct(
     shell_cmd: Option<&str>,
     argv: &[String],
@@ -1600,8 +2069,9 @@ pub fn main(args: &[String]) -> i32 {
             let routing_str = fresh.routing_path.display().to_string();
             let repo_str = fresh.repo_root.display().to_string();
             let is_eval = crate::host::is_evaluator_role(role);
+            let eval_ws = use_eval_workspace(&opts, role, artifact_path);
 
-            let (native_spec, worker_argv, worker_brief) = if opts.worker_cmd.is_none() {
+            let (native_spec, mut worker_argv, mut worker_brief) = if opts.worker_cmd.is_none() {
                 let client_for_role = if is_eval {
                     "auto"
                 } else {
@@ -1691,8 +2161,354 @@ pub fn main(args: &[String]) -> i32 {
             let mut host_address: Option<String> = None;
             let mut host_cleanup: Option<bool> = None;
             let mut host_env_scrubbed: Option<bool> = None;
+            let mut eval_ws_run_id: Option<String> = None;
+            let mut eval_verdict_out: Option<String> = None;
+            let mut eval_round_out: Option<u64> = None;
+            let mut eval_gate_rerun: Option<bool> = None;
 
-            let (worker_exit, worker_stderr) = if is_eval {
+            let (worker_exit, worker_stderr) = if is_eval && eval_ws {
+                dispatch_mode = "isolated-posix";
+                host_env_scrubbed = Some(true);
+                let eval_type = if role == "code-evaluator" {
+                    "code"
+                } else {
+                    "plan"
+                };
+                let review_state_path = fresh
+                    .state_dir
+                    .join(format!("review-state-{slice_stem}.json"));
+                let mut consumed_review_run_id: Option<String> = None;
+
+                let mut prep_args = vec![
+                    "prepare".to_string(),
+                    "--type".to_string(),
+                    eval_type.to_string(),
+                    "--artifact".to_string(),
+                    artifact_path.to_string(),
+                    "--repo".to_string(),
+                    repo_str.clone(),
+                ];
+                let mut prep_err: Option<(&'static str, String)> = None;
+
+                if eval_type == "code" {
+                    let path_env =
+                        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string());
+                    let gate_cmd_val = if gate_str.is_empty() {
+                        "true"
+                    } else {
+                        gate_str
+                    };
+
+                    let review_state = if review_mode == "assembled" {
+                        read_json_safe(&review_state_path)
+                    } else {
+                        None
+                    };
+                    let (eval_head, eval_base, gate_ev_path) = if review_mode == "assembled" {
+                        if let Some(ref rs) = review_state {
+                            let h = rs.get("headSha").and_then(Value::as_str).unwrap_or("");
+                            let b = rs.get("baseSha").and_then(Value::as_str).unwrap_or("");
+                            let rdir = rs.get("reviewRunDir").and_then(Value::as_str).unwrap_or("");
+                            let rid = rs
+                                .get("runId")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            let gev = rs.get("gateEvidence").and_then(Value::as_str).unwrap_or("");
+                            if h.is_empty() || b.is_empty() || rdir.is_empty() || gev.is_empty() {
+                                prep_err = Some((
+                                    "eval-prepare-failed",
+                                    "incomplete review-state metadata for assembled code evaluation".to_string(),
+                                ));
+                                (String::new(), String::new(), String::new())
+                            } else {
+                                consumed_review_run_id = (!rid.is_empty()).then_some(rid);
+                                prep_args.extend(["--review-run".to_string(), rdir.to_string()]);
+                                (h.to_string(), b.to_string(), gev.to_string())
+                            }
+                        } else {
+                            prep_err = Some((
+                                "eval-prepare-failed",
+                                "missing loom-review state for assembled code evaluation; run without pre-existing manual findings or pass --no-eval-workspace".to_string(),
+                            ));
+                            (String::new(), String::new(), String::new())
+                        }
+                    } else {
+                        let h = fresh.head_sha.as_deref().unwrap_or("");
+                        let b = base_sha.as_deref().unwrap_or("");
+                        if h.is_empty() || b.is_empty() {
+                            prep_err = Some((
+                                "eval-prepare-failed",
+                                "missing base or head commit for code evaluation".to_string(),
+                            ));
+                            (String::new(), String::new(), String::new())
+                        } else {
+                            match capture_gate_evidence(
+                                &fresh.repo_root,
+                                &fresh.state_dir,
+                                slice_stem,
+                                h,
+                                effective_gate.as_deref(),
+                            ) {
+                                Ok(gp) => {
+                                    if review_mode == "profile-light" {
+                                        prep_args.push("--profile-light".to_string());
+                                    } else {
+                                        prep_args.push("--docs-only".to_string());
+                                    }
+                                    (h.to_string(), b.to_string(), gp.display().to_string())
+                                }
+                                Err((_, gerr)) => {
+                                    prep_err = Some(("gate-failed", gerr));
+                                    (String::new(), String::new(), String::new())
+                                }
+                            }
+                        }
+                    };
+
+                    if prep_err.is_none() {
+                        prep_args.extend([
+                            "--head".to_string(),
+                            eval_head,
+                            "--base".to_string(),
+                            eval_base,
+                            "--gate-evidence".to_string(),
+                            gate_ev_path,
+                            "--gate-arg".to_string(),
+                            "/bin/sh".to_string(),
+                            "--gate-arg".to_string(),
+                            "-c".to_string(),
+                            "--gate-arg".to_string(),
+                            gate_cmd_val.to_string(),
+                            "--gate-env".to_string(),
+                            format!("PATH={path_env}"),
+                        ]);
+                    }
+                } else {
+                    let h = fresh.head_sha.as_deref().unwrap_or("");
+                    if h.is_empty() {
+                        prep_err = Some((
+                            "eval-prepare-failed",
+                            "missing head commit for plan evaluation".to_string(),
+                        ));
+                    } else {
+                        prep_args.extend(["--head".to_string(), h.to_string()]);
+                    }
+                }
+
+                if let Some((status_tag, msg)) = prep_err {
+                    let fail_rec = json!({
+                        "step": step,
+                        "timestamp": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                        "action": action,
+                        "role": role,
+                        "client": effective_client,
+                        "host": step_host,
+                        "requestedHost": resolved_host,
+                        "dispatchMode": dispatch_mode,
+                        "artifact": artifact_path,
+                        "slice": slice_stem,
+                        "workerExit": 1,
+                    });
+                    append_attempt(&fresh.attempts_path, &fail_rec);
+                    steps_executed.push(fail_rec);
+                    summary["stepsExecuted"] = Value::Array(steps_executed.clone());
+                    summary["executionStatus"] = json!(status_tag);
+                    if status_tag == "gate-failed" {
+                        summary["gateStderr"] = json!(msg);
+                    } else {
+                        summary["evalStderr"] = json!(msg);
+                    }
+                    last_summary = Some(summary);
+                    final_exit = 1;
+                    break;
+                }
+
+                let prep_res = run_sibling_helper(&bin_dir, "loom-eval-workspace", &prep_args);
+                let eval_run_dir = PathBuf::from(prep_res.stdout.trim());
+                if prep_res.code != 0 || !eval_run_dir.is_dir() {
+                    let err_msg = if prep_res.stderr.is_empty() {
+                        prep_res.stdout
+                    } else {
+                        prep_res.stderr
+                    };
+                    summary["executionStatus"] = json!("eval-prepare-failed");
+                    summary["evalStderr"] = json!(err_msg);
+                    last_summary = Some(summary);
+                    final_exit = 1;
+                    break;
+                }
+
+                if eval_type == "code" {
+                    let eval_dir_str = eval_run_dir.display().to_string();
+                    let rerun_args = vec![
+                        "gate-rerun".to_string(),
+                        eval_dir_str.clone(),
+                        "--repo".to_string(),
+                        repo_str.clone(),
+                    ];
+                    let rerun_res =
+                        run_sibling_helper(&bin_dir, "loom-eval-workspace", &rerun_args);
+                    eval_gate_rerun = Some(rerun_res.code == 0);
+                    if rerun_res.code != 0 {
+                        clean_eval_workspace(&bin_dir, &eval_dir_str, &repo_str);
+                        summary["executionStatus"] = json!("eval-gate-rerun-failed");
+                        summary["gateStderr"] = json!(rerun_res.stderr);
+                        last_summary = Some(summary);
+                        final_exit = 1;
+                        break;
+                    }
+                }
+
+                let eval_out_dir = eval_run_dir.join("output");
+                let eval_verdict_file = eval_out_dir.join("verdict.json");
+                let eval_source_dir = eval_run_dir.join("source");
+                let eval_cwd = if eval_source_dir.is_dir() {
+                    eval_source_dir.clone()
+                } else {
+                    eval_run_dir.clone()
+                };
+
+                if let Some(ref spec) = native_spec {
+                    worker_brief = build_eval_workspace_brief(
+                        role,
+                        eval_type,
+                        &eval_run_dir,
+                        &eval_verdict_file,
+                        artifact_path,
+                        review_mode,
+                    );
+                    worker_argv =
+                        build_native_worker_argv(spec, true, &worker_brief, Some(&eval_out_dir));
+                }
+
+                let eval_run_str = eval_run_dir.display().to_string();
+                let eval_src_str = eval_cwd.display().to_string();
+                let eval_out_str = eval_verdict_file.display().to_string();
+                let mut eval_env = worker_env.clone();
+                eval_env.push(("LOOM_EVAL_RUN_DIR", &eval_run_str));
+                eval_env.push(("LOOM_EVAL_SOURCE", &eval_src_str));
+                eval_env.push(("LOOM_EVAL_OUTPUT", &eval_out_str));
+
+                let (w_code, w_err) = run_command_direct(
+                    opts.worker_cmd.as_deref(),
+                    &worker_argv,
+                    &eval_cwd,
+                    &eval_env,
+                    true,
+                );
+                if w_code != 0 {
+                    clean_eval_workspace(&bin_dir, &eval_run_str, &repo_str);
+                    (w_code, w_err)
+                } else {
+                    eval_round_out = read_json_safe(&eval_verdict_file)
+                        .and_then(|v| v.get("round").and_then(Value::as_u64));
+
+                    let mut rec_args = vec![
+                        "record".to_string(),
+                        eval_run_str.clone(),
+                        "--repo".to_string(),
+                        repo_str.clone(),
+                    ];
+                    let eval_gate_key = if eval_type == "code" {
+                        "code-eval"
+                    } else {
+                        "plan-eval"
+                    };
+                    if !opts.approve_pause && is_gate_claimed(&opts.claimed_gates, &[eval_gate_key])
+                    {
+                        rec_args.push("--claimed-gate".to_string());
+                        rec_args.push(eval_gate_key.to_string());
+                    }
+                    let rec_res = run_sibling_helper(&bin_dir, "loom-eval-workspace", &rec_args);
+                    let rec_json: Option<Value> = serde_json::from_str(rec_res.stdout.trim()).ok();
+                    clean_eval_workspace(&bin_dir, &eval_run_str, &repo_str);
+                    if rec_res.code != 0 || rec_json.is_none() {
+                        summary["executionStatus"] = json!("eval-record-failed");
+                        summary["evalStderr"] = json!(if rec_res.stderr.is_empty() {
+                            rec_res.stdout
+                        } else {
+                            rec_res.stderr
+                        });
+                        last_summary = Some(summary);
+                        final_exit = 1;
+                        break;
+                    }
+                    let rj = rec_json.expect("checked rec_json");
+                    let rstatus = rj.get("status").and_then(Value::as_str).unwrap_or("");
+                    let verdict_s = rj
+                        .get("verdict")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let report_rel = rj
+                        .get("report_path")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    eval_ws_run_id = rj
+                        .get("run_id")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string);
+                    eval_verdict_out = (!verdict_s.is_empty()).then_some(verdict_s.clone());
+
+                    if matches!(rstatus, "gate-held" | "ratification-held") {
+                        summary["executionStatus"] = json!(rstatus);
+                        summary["evalRecord"] = rj;
+                        last_summary = Some(summary);
+                        final_exit = 3;
+                        break;
+                    }
+                    if rstatus == "state-held" {
+                        if has_bootstrap_hold(&fresh.state_dir) {
+                            summary["executionStatus"] = json!("state-held");
+                            summary["evalRecord"] = rj;
+                            last_summary = Some(summary);
+                            final_exit = 3;
+                            break;
+                        }
+                        let is_adr = artifact_path.starts_with(".docs/ADR/")
+                            || artifact_path.starts_with(".docs/adr/");
+                        let next_status = match (eval_type, verdict_s.as_str()) {
+                            ("code", "PASS") => "Ready to Publish",
+                            ("code", _) => "In Progress",
+                            (_, "PASS") if is_adr => "Accepted",
+                            (_, "PASS") => "Approved",
+                            _ => "Draft",
+                        };
+                        if let Err(e) = update_artifact_status_atomic(
+                            &fresh.repo_root.join(artifact_path),
+                            next_status,
+                        ) {
+                            summary["executionStatus"] = json!("eval-record-failed");
+                            summary["evalStderr"] = json!(e);
+                            last_summary = Some(summary);
+                            final_exit = 1;
+                            break;
+                        }
+                    }
+
+                    let mut to_commit = vec![artifact_path];
+                    if !report_rel.is_empty() {
+                        to_commit.push(report_rel.as_str());
+                    }
+                    let cmsg =
+                        format!("Record {eval_type} evaluation for {slice_stem}: {verdict_s}");
+                    if let Err(e) = git_add_commit(&fresh.repo_root, &to_commit, &cmsg) {
+                        summary["executionStatus"] = json!("eval-record-failed");
+                        summary["evalStderr"] = json!(e);
+                        last_summary = Some(summary);
+                        final_exit = 1;
+                        break;
+                    }
+
+                    if let Some(ref rrid) = consumed_review_run_id {
+                        clean_review_run(&bin_dir, rrid, &repo_str);
+                        let _ = fs::remove_file(&review_state_path);
+                    }
+                    (0, String::new())
+                }
+            } else if is_eval {
                 dispatch_mode = "isolated-posix";
                 host_env_scrubbed = Some(true);
                 run_command_direct(
@@ -1702,195 +2518,24 @@ pub fn main(args: &[String]) -> i32 {
                     &worker_env,
                     true,
                 )
-            } else if resolved_host == "orca" {
-                dispatch_mode = "host-orca";
-                let wt_sel = format!("path:{}", fresh.repo_root.display());
-                let mut rc_sentinel: Option<PathBuf> = None;
-                let launch_res = if opts.host_surface == "agent"
-                    && let Some(ref spec) = native_spec
-                {
-                    let effort_opt = (!spec.effort.is_empty()).then_some(spec.effort.as_str());
-                    crate::host_orca::launch_agent(
-                        &wt_sel,
-                        role,
-                        &spec.client,
-                        Some(&spec.model),
-                        effort_opt,
-                        Some(&worker_brief),
-                        "terminal",
-                    )
-                } else {
-                    let raw_cmd = match opts.worker_cmd.as_deref() {
-                        Some(c) => c.to_string(),
-                        None => argv_to_shell_line(&worker_argv),
-                    };
-                    let rc_path = fresh
-                        .state_dir
-                        .join(format!("orca-exit-{}-{step}.rc", std::process::id()));
-                    let _ = fs::create_dir_all(&fresh.state_dir);
-                    let _ = fs::remove_file(&rc_path);
-                    let cmd_line = format!(
-                        "( {} ); _loom_rc=$?; printf '%s' \"$_loom_rc\" > {}; exit \"$_loom_rc\"",
-                        raw_cmd.trim_end(),
-                        crate::host::sh_quote(&rc_path.to_string_lossy())
-                    );
-                    rc_sentinel = Some(rc_path);
-                    let title = if slice_stem.is_empty() {
-                        format!("loom:{role}")
-                    } else {
-                        format!("loom:{role}:{slice_stem}")
-                    };
-                    crate::host_orca::launch_terminal(&wt_sel, role, &title, &cmd_line, &worker_env)
-                };
-                match launch_res {
-                    Err(e) => {
-                        if let Some(ref p) = rc_sentinel {
-                            let _ = fs::remove_file(p);
-                        }
-                        (1, e)
-                    }
-                    Ok(lv) => {
-                        let handle = lv
-                            .get("handle")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
-                        host_handle = Some(handle.clone());
-                        let wait_res = crate::host_orca::wait_handle(&handle, opts.worker_timeout);
-                        let sentinel_ec = rc_sentinel.as_ref().and_then(|p| {
-                            let parsed = fs::read_to_string(p)
-                                .ok()
-                                .and_then(|s| s.trim().parse::<i64>().ok());
-                            let _ = fs::remove_file(p);
-                            parsed
-                        });
-                        let (mut code, mut stderr) = match wait_res {
-                            Ok(wv) => {
-                                let wait_ec = wv
-                                    .get("result")
-                                    .and_then(|r| r.get("wait"))
-                                    .and_then(|w| w.get("exitCode"))
-                                    .and_then(Value::as_i64)
-                                    .or_else(|| {
-                                        wv.get("result")
-                                            .and_then(|r| r.get("exitCode"))
-                                            .and_then(Value::as_i64)
-                                    });
-                                let effective_ec = match (wait_ec, sentinel_ec) {
-                                    (Some(n), _) if n != 0 => Some(n),
-                                    (_, Some(n)) if n != 0 => Some(n),
-                                    (Some(n), _) => Some(n),
-                                    (None, Some(n)) => Some(n),
-                                    (None, None) => crate::host_orca::status_handle(&handle)
-                                        .ok()
-                                        .and_then(|st| {
-                                            st.exit_cause
-                                                .as_str()
-                                                .filter(|k| *k != "unknown")
-                                                .map(|_| 0)
-                                        }),
-                                };
-                                match effective_ec {
-                                    Some(n) if n != 0 => (
-                                        n as i32,
-                                        format!(
-                                            "orca worker handle '{handle}' exited with code {n}"
-                                        ),
-                                    ),
-                                    _ => (0, String::new()),
-                                }
-                            }
-                            Err((c, m)) => {
-                                if let Some(n) = sentinel_ec
-                                    && n != 0
-                                {
-                                    (
-                                        n as i32,
-                                        format!(
-                                            "orca worker handle '{handle}' exited with code {n}"
-                                        ),
-                                    )
-                                } else {
-                                    (c, m)
-                                }
-                            }
-                        };
-                        let end_res = crate::host_orca::end_handle(&handle);
-                        host_cleanup = Some(end_res.is_ok());
-                        if let Err(ce) = end_res
-                            && code == 0
-                        {
-                            code = 2;
-                            stderr = format!("orca handle cleanup failed: {ce}");
-                        }
-                        (code, stderr)
-                    }
-                }
-            } else if resolved_host == "hc" {
-                dispatch_mode = "host-hc";
-                let term_name = make_hc_term_name(role, step);
-                let hc_argv = match opts.worker_cmd.as_deref() {
-                    Some(c) => vec!["/bin/sh".to_string(), "-c".to_string(), c.to_string()],
-                    None => worker_argv.clone(),
-                };
-                let slice_opt = (!slice_stem.is_empty()).then_some(slice_stem);
-                match crate::host_hc::launch_terminal(
-                    &term_name,
-                    role,
-                    &fresh.repo_root,
-                    slice_opt,
-                    &[],
-                    &worker_env,
-                    &hc_argv,
-                    false,
-                    false,
-                ) {
-                    Err(e) => (1, e),
-                    Ok(lv) => {
-                        host_handle = Some(term_name.clone());
-                        host_address = lv
-                            .get("address")
-                            .and_then(Value::as_str)
-                            .map(ToString::to_string);
-                        let (mut code, mut stderr) =
-                            match crate::host_hc::wait_terminal(&term_name, opts.worker_timeout) {
-                                Ok(_) => {
-                                    if let Ok(st) = crate::host_hc::status_terminal(&term_name)
-                                        && let Some(ec) = st.exit_code.as_i64()
-                                        && ec != 0
-                                    {
-                                        (
-                                            ec as i32,
-                                            format!(
-                                                "hc terminal '{term_name}' exited with code {ec}"
-                                            ),
-                                        )
-                                    } else {
-                                        (0, String::new())
-                                    }
-                                }
-                                Err((c, m)) => (c, m),
-                            };
-                        let end_res = crate::host_hc::end_terminal(&term_name);
-                        host_cleanup = Some(end_res.is_ok());
-                        if let Err(ce) = end_res
-                            && code == 0
-                        {
-                            code = 2;
-                            stderr = format!("hc terminal cleanup failed: {ce}");
-                        }
-                        (code, stderr)
-                    }
-                }
             } else {
-                dispatch_mode = "direct";
-                run_command_direct(
-                    opts.worker_cmd.as_deref(),
+                let res = dispatch_authoring_step(
+                    &resolved_host,
+                    &opts,
+                    &fresh,
+                    role,
+                    slice_stem,
+                    step,
                     &worker_argv,
-                    &fresh.repo_root,
+                    native_spec.as_ref(),
+                    &worker_brief,
                     &worker_env,
-                    false,
-                )
+                );
+                dispatch_mode = res.dispatch_mode;
+                host_handle = res.host_handle;
+                host_address = res.host_address;
+                host_cleanup = res.host_cleanup;
+                (res.exit_code, res.stderr)
             };
 
             let mut step_rec = json!({
@@ -1917,6 +2562,18 @@ pub fn main(args: &[String]) -> i32 {
             }
             if let Some(scrubbed) = host_env_scrubbed {
                 step_rec["hostEnvScrubbed"] = json!(scrubbed);
+            }
+            if let Some(ref erid) = eval_ws_run_id {
+                step_rec["evalWorkspaceRunId"] = json!(erid);
+            }
+            if let Some(ref ev) = eval_verdict_out {
+                step_rec["evalVerdict"] = json!(ev);
+            }
+            if let Some(er) = eval_round_out {
+                step_rec["round"] = json!(er);
+            }
+            if let Some(egr) = eval_gate_rerun {
+                step_rec["evalGateRerun"] = json!(egr);
             }
             if let Some(ref spec) = native_spec {
                 step_rec["model"] = json!(spec.model);
@@ -1963,6 +2620,433 @@ pub fn main(args: &[String]) -> i32 {
                 }
             }
 
+            append_attempt(&fresh.attempts_path, &step_rec);
+            steps_executed.push(step_rec);
+            summary["stepsExecuted"] = Value::Array(steps_executed.clone());
+            summary["executionStatus"] = json!("step-completed");
+            last_summary = Some(summary);
+            continue;
+        }
+
+        if action == "local-review" {
+            let base_s = decision
+                .get("baseSha")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let head_s = decision
+                .get("headSha")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let plan_rel = decision
+                .get("target")
+                .and_then(|t| t.get("path"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if base_s.is_empty()
+                || head_s.is_empty()
+                || plan_rel.is_empty()
+                || target_stem.is_empty()
+            {
+                summary["executionStatus"] = json!("local-review-failed");
+                summary["reviewStderr"] =
+                    json!("missing baseSha, headSha, or target plan path for local-review");
+                last_summary = Some(summary);
+                final_exit = 1;
+                break;
+            }
+            let repo_str = fresh.repo_root.display().to_string();
+            let gate_ev_path = match capture_gate_evidence(
+                &fresh.repo_root,
+                &fresh.state_dir,
+                target_stem,
+                head_s,
+                effective_gate.as_deref(),
+            ) {
+                Ok(p) => p,
+                Err((_, gerr)) => {
+                    let fail_rec = json!({
+                        "step": step,
+                        "timestamp": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                        "action": action,
+                        "slice": target_stem,
+                        "gateExit": 1,
+                    });
+                    append_attempt(&fresh.attempts_path, &fail_rec);
+                    steps_executed.push(fail_rec);
+                    summary["stepsExecuted"] = Value::Array(steps_executed.clone());
+                    summary["executionStatus"] = json!("gate-failed");
+                    summary["gateStderr"] = json!(gerr);
+                    last_summary = Some(summary);
+                    final_exit = 1;
+                    break;
+                }
+            };
+            let abs_plan = fresh.repo_root.join(plan_rel).display().to_string();
+            let gate_ev_str = gate_ev_path.display().to_string();
+            let prep_args = vec![
+                "prepare".to_string(),
+                "--slice".to_string(),
+                target_stem.to_string(),
+                "--base".to_string(),
+                base_s.to_string(),
+                "--head".to_string(),
+                head_s.to_string(),
+                "--plan".to_string(),
+                abs_plan,
+                "--gate-evidence".to_string(),
+                gate_ev_str.clone(),
+                "--repo".to_string(),
+                repo_str.clone(),
+            ];
+            let prep_res = run_sibling_helper(&bin_dir, "loom-review", &prep_args);
+            let review_run_dir = PathBuf::from(prep_res.stdout.trim());
+            if prep_res.code != 0 || !review_run_dir.is_dir() {
+                summary["executionStatus"] = json!("local-review-failed");
+                summary["reviewStderr"] = json!(if prep_res.stderr.is_empty() {
+                    prep_res.stdout
+                } else {
+                    prep_res.stderr
+                });
+                last_summary = Some(summary);
+                final_exit = 1;
+                break;
+            }
+            let manifest_val = read_json_safe(&review_run_dir.join("manifest.json"));
+            let run_id = manifest_val
+                .as_ref()
+                .and_then(|v| v.get("run_id"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let plugin_root = crate::util::plugin_root_dir()
+                .unwrap_or_else(|| bin_dir.parent().unwrap_or(&fresh.repo_root).to_path_buf());
+            let custom_finder = opts.finder_cmd.as_deref().or(opts.worker_cmd.as_deref());
+            let gate_str = effective_gate.as_deref().unwrap_or("");
+            let review_run_str = review_run_dir.display().to_string();
+            let finders = [
+                (
+                    "review-correctness/v1",
+                    "review-correctness-v1.md",
+                    "review-correctness__v1.json",
+                ),
+                (
+                    "review-tests/v1",
+                    "review-tests-v1.md",
+                    "review-tests__v1.json",
+                ),
+                (
+                    "review-security/v1",
+                    "review-security-v1.md",
+                    "review-security__v1.json",
+                ),
+            ];
+            let finder_spec = if custom_finder.is_none() {
+                match crate::launch_role::resolve_role_launch_in_process(
+                    &opts.client,
+                    "developer",
+                    &fresh.routing_path,
+                    &fresh.repo_root,
+                ) {
+                    Ok(s) => Some(s),
+                    Err(err) => {
+                        clean_review_run(&bin_dir, &run_id, &repo_str);
+                        summary["executionStatus"] = json!("local-review-failed");
+                        summary["reviewStderr"] = json!(err);
+                        last_summary = Some(summary);
+                        final_exit = 1;
+                        break;
+                    }
+                }
+            } else {
+                None
+            };
+            let results_dir = review_run_dir.join("results");
+            let mut failed_finder: Option<(String, i32, String)> = None;
+            let mut finders_run: usize = 0;
+
+            for (fid, prompt_name, result_name) in finders {
+                let prompt_path = plugin_root.join("finders").join(prompt_name);
+                let out_path = results_dir.join(result_name);
+                let prompt_str = prompt_path.display().to_string();
+                let out_str = out_path.display().to_string();
+                let f_argv = if let Some(ref spec) = finder_spec {
+                    let f_brief = build_finder_brief(fid, &review_run_dir, &prompt_path, &out_path);
+                    build_native_worker_argv(spec, true, &f_brief, Some(&results_dir))
+                } else {
+                    Vec::new()
+                };
+                let f_env = [
+                    ("LOOM_ROLE", "review-finder"),
+                    ("LOOM_ACTION", "local-review"),
+                    ("LOOM_FINDER_ID", fid),
+                    ("LOOM_FINDER_PROMPT", prompt_str.as_str()),
+                    ("LOOM_FINDER_OUTPUT", out_str.as_str()),
+                    ("LOOM_REVIEW_RUN_DIR", review_run_str.as_str()),
+                    ("LOOM_SLICE", target_stem),
+                    ("LOOM_REPO", repo_str.as_str()),
+                    ("LOOM_BASE_SHA", base_s),
+                    ("LOOM_HEAD_SHA", head_s),
+                    ("LOOM_GATE", gate_str),
+                    ("LOOM_EVAL_ISOLATED", "1"),
+                    ("LOOM_LAUNCH_ROLE_ACTIVE", "1"),
+                ];
+                let (fc, ferr) =
+                    run_command_direct(custom_finder, &f_argv, &review_run_dir, &f_env, true);
+                if fc != 0 {
+                    failed_finder = Some((fid.to_string(), fc, ferr));
+                    break;
+                }
+                finders_run += 1;
+            }
+
+            if let Some((fid, fc, ferr)) = failed_finder {
+                clean_review_run(&bin_dir, &run_id, &repo_str);
+                let fail_rec = json!({
+                    "step": step,
+                    "timestamp": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                    "action": action,
+                    "slice": target_stem,
+                    "reviewRunId": run_id,
+                    "failedFinder": fid,
+                    "findersRun": finders_run,
+                    "workerExit": fc,
+                    "dispatchMode": "isolated-posix",
+                    "hostEnvScrubbed": true,
+                });
+                append_attempt(&fresh.attempts_path, &fail_rec);
+                steps_executed.push(fail_rec);
+                summary["stepsExecuted"] = Value::Array(steps_executed.clone());
+                summary["executionStatus"] = json!("local-review-failed");
+                summary["reviewStderr"] = json!(ferr);
+                last_summary = Some(summary);
+                final_exit = 1;
+                break;
+            }
+
+            let val_args = vec![
+                "validate".to_string(),
+                review_run_str.clone(),
+                "--repo".to_string(),
+                repo_str.clone(),
+            ];
+            let val_res = run_sibling_helper(&bin_dir, "loom-review", &val_args);
+            if val_res.code != 0 {
+                clean_review_run(&bin_dir, &run_id, &repo_str);
+                summary["executionStatus"] = json!("local-review-failed");
+                summary["reviewStderr"] = json!(if val_res.stderr.is_empty() {
+                    val_res.stdout
+                } else {
+                    val_res.stderr
+                });
+                last_summary = Some(summary);
+                final_exit = 1;
+                break;
+            }
+
+            let findings_rel = format!(".docs/evaluations/{target_stem}-review-findings.md");
+            let findings_abs = fresh.repo_root.join(&findings_rel);
+            if let Some(parent) = findings_abs.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let findings_abs_str = findings_abs.display().to_string();
+            let asm_args = vec![
+                "assemble".to_string(),
+                review_run_str.clone(),
+                "--out".to_string(),
+                findings_abs_str,
+                "--repo".to_string(),
+                repo_str.clone(),
+            ];
+            let asm_res = run_sibling_helper(&bin_dir, "loom-review", &asm_args);
+            if asm_res.code != 0 {
+                clean_review_run(&bin_dir, &run_id, &repo_str);
+                summary["executionStatus"] = json!("local-review-failed");
+                summary["reviewStderr"] = json!(asm_res.stderr);
+                last_summary = Some(summary);
+                final_exit = 1;
+                break;
+            }
+
+            if let Err(e) = git_add_commit(
+                &fresh.repo_root,
+                &[findings_rel.as_str()],
+                &format!("Assemble local review findings: {target_stem}"),
+            ) {
+                summary["executionStatus"] = json!("local-review-failed");
+                summary["reviewStderr"] = json!(e);
+                last_summary = Some(summary);
+                final_exit = 1;
+                break;
+            }
+
+            let review_state_path = fresh
+                .state_dir
+                .join(format!("review-state-{target_stem}.json"));
+            let rs_payload = json!({
+                "reviewRunDir": review_run_str,
+                "runId": run_id,
+                "baseSha": base_s,
+                "headSha": head_s,
+                "gateEvidence": gate_ev_str,
+            });
+            if let Err(e) = atomic_write_json(&review_state_path, &rs_payload) {
+                summary["executionStatus"] = json!("local-review-failed");
+                summary["reviewStderr"] = json!(e);
+                last_summary = Some(summary);
+                final_exit = 1;
+                break;
+            }
+
+            update_host_status(
+                &resolved_host,
+                &opts,
+                &fresh.repo_root,
+                target_stem,
+                "[local-review assembled]",
+                Some("in-review"),
+                None,
+            );
+            let step_rec = json!({
+                "step": step,
+                "timestamp": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                "action": action,
+                "slice": target_stem,
+                "reviewRunId": run_id,
+                "findersRun": finders_run,
+                "dispatchMode": "isolated-posix",
+                "hostEnvScrubbed": true,
+                "workerExit": 0,
+            });
+            append_attempt(&fresh.attempts_path, &step_rec);
+            steps_executed.push(step_rec);
+            summary["stepsExecuted"] = Value::Array(steps_executed.clone());
+            summary["executionStatus"] = json!("step-completed");
+            last_summary = Some(summary);
+            continue;
+        }
+
+        if action == "finalize" {
+            let role = "developer";
+            let artifact_path = decision
+                .get("target")
+                .and_then(|t| t.get("path"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let gate_str = effective_gate.as_deref().unwrap_or("");
+            let routing_str = fresh.routing_path.display().to_string();
+            let repo_str = fresh.repo_root.display().to_string();
+
+            let (native_spec, worker_argv, worker_brief) = if opts.worker_cmd.is_none() {
+                match crate::launch_role::resolve_role_launch_in_process(
+                    &opts.client,
+                    role,
+                    &fresh.routing_path,
+                    &fresh.repo_root,
+                ) {
+                    Ok(spec) => {
+                        let brief = build_finalize_brief(artifact_path, target_stem);
+                        let argv = build_native_worker_argv(&spec, false, &brief, None);
+                        (Some(spec), argv, brief)
+                    }
+                    Err(err) => {
+                        summary["executionStatus"] = json!("launch-resolve-failed");
+                        summary["launchError"] = json!(err);
+                        last_summary = Some(summary);
+                        final_exit = 1;
+                        break;
+                    }
+                }
+            } else {
+                (None, Vec::new(), String::new())
+            };
+
+            let effective_client = native_spec
+                .as_ref()
+                .map(|s| s.client.as_str())
+                .unwrap_or(opts.client.as_str());
+            let worker_env: Vec<(&str, &str)> = vec![
+                ("LOOM_ROLE", role),
+                ("LOOM_CLIENT", effective_client),
+                ("LOOM_PROFILE", &profile_info.selected),
+                ("LOOM_ACTION", "finalize"),
+                ("LOOM_VERIFY_INTEGRATED", "1"),
+                ("LOOM_ARTIFACT", artifact_path),
+                ("LOOM_SLICE", target_stem),
+                ("LOOM_ROUTING_FILE", &routing_str),
+                ("LOOM_GATE", gate_str),
+                ("LOOM_REPO", &repo_str),
+                ("LOOM_HOST", resolved_host.as_str()),
+                ("LOOM_LAUNCH_ROLE_ACTIVE", "1"),
+            ];
+            update_host_status(
+                &resolved_host,
+                &opts,
+                &fresh.repo_root,
+                target_stem,
+                "[finalize]",
+                Some("in-progress"),
+                None,
+            );
+
+            let res = dispatch_authoring_step(
+                &resolved_host,
+                &opts,
+                &fresh,
+                role,
+                target_stem,
+                step,
+                &worker_argv,
+                native_spec.as_ref(),
+                &worker_brief,
+                &worker_env,
+            );
+
+            let mut step_rec = json!({
+                "step": step,
+                "timestamp": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                "action": "finalize",
+                "role": role,
+                "client": effective_client,
+                "host": resolved_host,
+                "requestedHost": resolved_host,
+                "dispatchMode": res.dispatch_mode,
+                "artifact": if artifact_path.is_empty() { Value::Null } else { json!(artifact_path) },
+                "slice": if target_stem.is_empty() { Value::Null } else { json!(target_stem) },
+                "workerExit": res.exit_code,
+            });
+            if let Some(ref hh) = res.host_handle {
+                step_rec["hostHandle"] = json!(hh);
+            }
+            if let Some(ref ha) = res.host_address {
+                step_rec["hostAddress"] = json!(ha);
+            }
+            if let Some(hc_ok) = res.host_cleanup {
+                step_rec["hostCleanup"] = json!(hc_ok);
+            }
+            if let Some(ref spec) = native_spec {
+                step_rec["model"] = json!(spec.model);
+            }
+
+            if res.exit_code != 0 {
+                append_attempt(&fresh.attempts_path, &step_rec);
+                steps_executed.push(step_rec);
+                summary["stepsExecuted"] = Value::Array(steps_executed.clone());
+                summary["executionStatus"] = json!("finalize-failed");
+                summary["workerStderr"] = json!(res.stderr);
+                last_summary = Some(summary);
+                final_exit = 1;
+                break;
+            }
+
+            update_host_status(
+                &resolved_host,
+                &opts,
+                &fresh.repo_root,
+                target_stem,
+                "[Finalized]",
+                Some("completed"),
+                Some(false),
+            );
             append_attempt(&fresh.attempts_path, &step_rec);
             steps_executed.push(step_rec);
             summary["stepsExecuted"] = Value::Array(steps_executed.clone());

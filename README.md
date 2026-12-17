@@ -210,6 +210,7 @@ loom run [--repo <path>] [--slice <name>] [--scope research|adr|plan|implement|s
          [--profile light|standard|strict] [--risk low|normal|high] \
          [--client claude|codex|antigravity] [--host auto|direct|orca|hc] \
          [--host-surface terminal|agent] [--worktree] [--worker-timeout <secs>] [--no-host-status] \
+         [--eval-workspace auto|on|off] [--no-eval-workspace] [--finder-cmd <cmd>] \
          [--gate <cmd>] [--base <rev>] [--remote <name>] [--target-ref <ref>] [--session <sid>] \
          [--evidence <file>] [--finalize <cmd>] [--claimed-gate <gate>] [--approve-pause] \
          [--decide | --require-decide] [--execute [--loop] [--max-steps <N>] [--worker-cmd <cmd>]] [--json]

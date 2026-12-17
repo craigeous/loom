@@ -557,7 +557,7 @@ EOF
 
     LOOM_CODEX_BIN="$STUB_BIN/codex" LOOM_CLAUDE_BIN="$STUB_BIN/claude" \
         loom_run --profile light --client codex --base "$BASE_SHA" --host direct --execute --loop --max-steps 5 \
-        --gate "test -f nat.txt" --json
+        --no-eval-workspace --gate "test -f nat.txt" --json
     [ "$status" -eq 3 ]
     [ "$(jq -r '[.stepsExecuted[0].client,.stepsExecuted[1].client,.stepsExecuted[1].authorFamily,.stepsExecuted[1].evaluatorFamily,.stepsExecuted[1].crossFamilyVerified] | join("|")' <<<"$output")" = "codex|claude|openai|anthropic|true" ]
 }
@@ -604,4 +604,140 @@ EOF
         loom_run --profile light --host orca --worktree --execute --max-steps 1 --worker-cmd "test \"\$(pwd -P)\" = \"$WT_DIR\"" --json
     [ "$status" -eq 0 ]
     [ "$(jq -r '[.host.worktreePath,.stepsExecuted[0].workerExit] | join("|")' <<<"$output")" = "$WT_DIR|0" ]
+}
+
+@test "standard autopilot: drives local-review, sanitized eval-workspace + gate-rerun, and record to Ready to Publish" {
+    seed_initialized_repo
+    mkdir -p "$REPO/plugins/loom/.claude-plugin"
+    printf '{"name":"loom","version":"0.3.0"}\n' >"$REPO/plugins/loom/.claude-plugin/plugin.json"
+    printf '# Std Slice\n\nStatus: Approved\n' >"$REPO/.docs/slice-plans/std.md"
+    commit_repo "seed std slice"
+    BASE_SHA="$(git -C "$REPO" rev-parse HEAD)"
+
+    cat >"$WORK/finder.sh" <<'EOF'
+#!/bin/sh
+set -e
+[ "$LOOM_ROLE" = "review-finder" ]
+[ "$LOOM_EVAL_ISOLATED" = "1" ]
+[ -d "$LOOM_REVIEW_RUN_DIR/source" ]
+jq -n --slurpfile m "$LOOM_REVIEW_RUN_DIR/manifest.json" --arg id "$LOOM_FINDER_ID" '
+    ($m[0]) as $m | ($m.finders[] | select(.id == $id)) as $fe |
+    {
+        protocol: $m.protocol,
+        run_id: $m.run_id,
+        manifest_sha256: $m.manifest_sha256,
+        finder: {id: $id, prompt_version: $fe.prompt.version, prompt_sha256: $fe.prompt.sha256},
+        base_sha: $m.base_sha,
+        head_sha: $m.head_sha,
+        diff_sha256: $m.diff_sha256,
+        status: "ran-clean",
+        findings: [],
+        provenance: {
+            adapter: $fe.adapter,
+            model_profile: $fe.model_profile,
+            started_at: "2026-01-01T00:00:00Z",
+            finished_at: "2026-01-01T00:01:00Z",
+            truncated: false,
+            exit_status: 0
+        }
+    }' >"$LOOM_FINDER_OUTPUT"
+EOF
+
+    cat >"$WORK/std-worker.sh" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$LOOM_ROLE" = "developer" ]; then
+    printf '# Std Slice\n\nStatus: Implemented\n' >"$LOOM_REPO/.docs/slice-plans/std.md"
+    printf 'feature\n' >"$LOOM_REPO/feat.txt"
+    git -C "$LOOM_REPO" add -A
+    git -C "$LOOM_REPO" commit -q -m "implement std slice"
+elif [ "$LOOM_ROLE" = "code-evaluator" ]; then
+    [ "$LOOM_EVAL_ISOLATED" = "1" ]
+    [ "$(pwd -P)" = "$LOOM_EVAL_SOURCE" ]
+    [ ! -e "$LOOM_EVAL_SOURCE/.git" ]
+    m="$LOOM_EVAL_RUN_DIR/manifest.json"
+    ev_dir=$(ls "$LOOM_EVAL_RUN_DIR/reruns" | sort -V | tail -n 1)
+    ev_seq="${ev_dir#attempt-}"
+    ev_path="$LOOM_EVAL_RUN_DIR/reruns/$ev_dir/gate-rerun.json"
+    ev_sha=$(shasum -a 256 <"$ev_path" | cut -d' ' -f1)
+    ev_res=$(jq -r .result "$ev_path")
+    jq -n -c \
+        --slurpfile m "$m" \
+        --argjson seq "$ev_seq" \
+        --arg res "$ev_res" \
+        --arg evsha "$ev_sha" '
+        ($m[0]) as $m |
+        {
+            protocol: "loom-eval-verdict/v1",
+            run_id: $m.run_id,
+            manifest_sha256: $m.manifest_sha256,
+            evaluation_type: $m.evaluation_type,
+            artifact: ($m.files[] | select(.role == "artifact") | .path | sub("^inputs/artifact/"; "")),
+            head_sha: $m.head_sha,
+            base_sha: $m.base_sha,
+            verdict: "PASS",
+            round: 0,
+            title: "Std Slice",
+            authority: [],
+            findings: [],
+            required_changes: [],
+            notes: ["verified cleanly"],
+            rerun_attempt: {seq: $seq, result: $res, evidence_sha256: $evsha},
+            local_review: []
+        }' >"$LOOM_EVAL_OUTPUT"
+else
+    exit 1
+fi
+EOF
+    chmod +x "$WORK/finder.sh" "$WORK/std-worker.sh"
+
+    loom_run --profile standard --base "$BASE_SHA" --host direct --execute --loop --max-steps 8 \
+        --eval-workspace on --finder-cmd "sh $WORK/finder.sh" --worker-cmd "sh $WORK/std-worker.sh" \
+        --gate "test -f feat.txt" --json
+    [ "$status" -eq 3 ]
+    [ "$(jq -r '[.executionStatus,.decision.action,(.stepsExecuted | length),.stepsExecuted[0].action,.stepsExecuted[1].action,.stepsExecuted[2].action,.stepsExecuted[2].evalVerdict,.stepsExecuted[2].evalGateRerun,.stepsExecuted[2].hostEnvScrubbed] | join("|")' <<<"$output")" = "awaiting-landing-inputs|land|3|dispatch|local-review|dispatch|PASS|true|true" ]
+    [ -f "$REPO/.docs/evaluations/std-review-findings.md" ]
+    [ -f "$REPO/.docs/evaluations/std-eval.md" ]
+    [ "$(sed -n 's/^Status: //p' "$REPO/.docs/slice-plans/std.md")" = "Ready to Publish" ]
+}
+
+@test "standard autopilot: local-review fails closed if any finder fails without assembling findings" {
+    seed_initialized_repo
+    mkdir -p "$REPO/plugins/loom/.claude-plugin"
+    printf '{"name":"loom","version":"0.3.0"}\n' >"$REPO/plugins/loom/.claude-plugin/plugin.json"
+    printf '# FailRv\n\nStatus: Implemented\n' >"$REPO/.docs/slice-plans/failrv.md"
+    printf 'code change\n' >"$REPO/code.txt"
+    commit_repo "implemented failrv"
+
+    loom_run --profile standard --base "$BASE_SHA" --host direct --execute \
+        --finder-cmd "exit 9" --gate "test -f code.txt" --json
+    [ "$status" -eq 1 ]
+    [ "$(jq -r '[.executionStatus,.stepsExecuted[0].action,.stepsExecuted[0].workerExit] | join("|")' <<<"$output")" = "local-review-failed|local-review|9" ]
+    [ ! -e "$REPO/.docs/evaluations/failrv-review-findings.md" ]
+}
+
+@test "autopilot finalize: dispatches developer finalize pass on Landed slice to done" {
+    seed_initialized_repo
+    printf '# Fin\n\nStatus: Landed\n' >"$REPO/.docs/slice-plans/fin.md"
+    commit_repo "landed fin"
+
+    cat >"$WORK/fin-worker.sh" <<'EOF'
+#!/bin/sh
+set -e
+[ "$LOOM_ROLE" = "developer" ]
+[ "$LOOM_ACTION" = "finalize" ]
+[ "$LOOM_VERIFY_INTEGRATED" = "1" ]
+mkdir -p "$LOOM_REPO/.docs/slice-plans/archive"
+printf '# Fin\n\nStatus: Archived\n' >"$LOOM_REPO/.docs/slice-plans/archive/fin.md"
+rm -f "$LOOM_REPO/.docs/slice-plans/fin.md"
+git -C "$LOOM_REPO" add -A
+git -C "$LOOM_REPO" commit -q -m "finalize fin"
+EOF
+    chmod +x "$WORK/fin-worker.sh"
+
+    loom_run --host direct --execute --loop --max-steps 4 --worker-cmd "sh $WORK/fin-worker.sh" --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '[.executionStatus,.decision.action,(.stepsExecuted | length),.stepsExecuted[0].action,.stepsExecuted[0].workerExit] | join("|")' <<<"$output")" = "done|done|1|finalize|0" ]
+    [ ! -e "$REPO/.docs/slice-plans/fin.md" ]
+    [ -f "$REPO/.docs/slice-plans/archive/fin.md" ]
 }
