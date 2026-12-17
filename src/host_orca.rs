@@ -119,7 +119,7 @@ pub fn launch_terminal(
         env_parts.push(format!("{k}={}", sh_quote(v)));
     }
     let wrapped = format!(
-        "env {} /bin/sh -c {}",
+        "exec env {} /bin/sh -c {}",
         env_parts.join(" "),
         sh_quote(command)
     );

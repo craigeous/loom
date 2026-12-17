@@ -1092,6 +1092,7 @@ fn build_native_worker_argv(
     spec: &crate::launch_role::ResolvedRoleLaunch,
     is_eval: bool,
     brief: &str,
+    writable_output_dir: Option<&Path>,
 ) -> Vec<String> {
     let bin = native_client_bin(&spec.client);
     match spec.client.as_str() {
@@ -1103,6 +1104,8 @@ fn build_native_worker_argv(
             spec.model.clone(),
             "--disallowedTools".to_string(),
             "Agent".to_string(),
+            "--permission-mode".to_string(),
+            "acceptEdits".to_string(),
         ],
         "codex" => {
             let mut argv = vec![bin, "exec".to_string(), "--ephemeral".to_string()];
@@ -1110,15 +1113,22 @@ fn build_native_worker_argv(
                 argv.push("--ignore-user-config".to_string());
                 argv.push("--strict-config".to_string());
             }
+            let sandbox = if is_eval && writable_output_dir.is_none() {
+                "read-only"
+            } else {
+                "workspace-write"
+            };
             argv.extend([
                 "--disable".to_string(),
                 "multi_agent".to_string(),
                 "--sandbox".to_string(),
-                if is_eval {
-                    "read-only".to_string()
-                } else {
-                    "workspace-write".to_string()
-                },
+                sandbox.to_string(),
+            ]);
+            if is_eval && let Some(out_dir) = writable_output_dir {
+                argv.push("--add-dir".to_string());
+                argv.push(out_dir.display().to_string());
+            }
+            argv.extend([
                 "--model".to_string(),
                 spec.model.clone(),
                 "-c".to_string(),
@@ -1129,13 +1139,30 @@ fn build_native_worker_argv(
             ]);
             argv
         }
-        "antigravity" => vec![
-            bin,
-            "-p".to_string(),
-            brief.to_string(),
-            "--model".to_string(),
-            spec.model.clone(),
-        ],
+        "antigravity" => {
+            let mode = if is_eval && writable_output_dir.is_none() {
+                "plan"
+            } else {
+                "accept-edits"
+            };
+            let mut argv = vec![
+                bin,
+                "-p".to_string(),
+                brief.to_string(),
+                "--model".to_string(),
+                spec.model.clone(),
+                "--mode".to_string(),
+                mode.to_string(),
+            ];
+            let has_embedded_effort = ["-low", "-medium", "-high", "-xhigh", "-none", "-max"]
+                .iter()
+                .any(|sfx| spec.model.ends_with(sfx));
+            if !spec.effort.is_empty() && !has_embedded_effort {
+                argv.push("--effort".to_string());
+                argv.push(spec.effort.clone());
+            }
+            argv
+        }
         _ => vec![bin, brief.to_string()],
     }
 }
@@ -1594,7 +1621,7 @@ pub fn main(args: &[String]) -> i32 {
                             review_mode,
                             gate_str,
                         );
-                        let argv = build_native_worker_argv(&spec, is_eval, &brief);
+                        let argv = build_native_worker_argv(&spec, is_eval, &brief, None);
                         (Some(spec), argv, brief)
                     }
                     Err(err) => {
@@ -1678,6 +1705,7 @@ pub fn main(args: &[String]) -> i32 {
             } else if resolved_host == "orca" {
                 dispatch_mode = "host-orca";
                 let wt_sel = format!("path:{}", fresh.repo_root.display());
+                let mut rc_sentinel: Option<PathBuf> = None;
                 let launch_res = if opts.host_surface == "agent"
                     && let Some(ref spec) = native_spec
                 {
@@ -1692,10 +1720,21 @@ pub fn main(args: &[String]) -> i32 {
                         "terminal",
                     )
                 } else {
-                    let cmd_line = match opts.worker_cmd.as_deref() {
+                    let raw_cmd = match opts.worker_cmd.as_deref() {
                         Some(c) => c.to_string(),
                         None => argv_to_shell_line(&worker_argv),
                     };
+                    let rc_path = fresh
+                        .state_dir
+                        .join(format!("orca-exit-{}-{step}.rc", std::process::id()));
+                    let _ = fs::create_dir_all(&fresh.state_dir);
+                    let _ = fs::remove_file(&rc_path);
+                    let cmd_line = format!(
+                        "( {} ); _loom_rc=$?; printf '%s' \"$_loom_rc\" > {}; exit \"$_loom_rc\"",
+                        raw_cmd.trim_end(),
+                        crate::host::sh_quote(&rc_path.to_string_lossy())
+                    );
+                    rc_sentinel = Some(rc_path);
                     let title = if slice_stem.is_empty() {
                         format!("loom:{role}")
                     } else {
@@ -1704,7 +1743,12 @@ pub fn main(args: &[String]) -> i32 {
                     crate::host_orca::launch_terminal(&wt_sel, role, &title, &cmd_line, &worker_env)
                 };
                 match launch_res {
-                    Err(e) => (1, e),
+                    Err(e) => {
+                        if let Some(ref p) = rc_sentinel {
+                            let _ = fs::remove_file(p);
+                        }
+                        (1, e)
+                    }
                     Ok(lv) => {
                         let handle = lv
                             .get("handle")
@@ -1712,26 +1756,65 @@ pub fn main(args: &[String]) -> i32 {
                             .unwrap_or("")
                             .to_string();
                         host_handle = Some(handle.clone());
-                        let (mut code, mut stderr) =
-                            match crate::host_orca::wait_handle(&handle, opts.worker_timeout) {
-                                Ok(wv) => {
-                                    let ec = wv
-                                        .get("result")
-                                        .and_then(|r| r.get("wait"))
-                                        .and_then(|w| w.get("exitCode"))
-                                        .and_then(Value::as_i64);
-                                    match ec {
-                                        Some(n) if n != 0 => (
-                                            n as i32,
-                                            format!(
-                                                "orca worker handle '{handle}' exited with code {n}"
-                                            ),
+                        let wait_res = crate::host_orca::wait_handle(&handle, opts.worker_timeout);
+                        let sentinel_ec = rc_sentinel.as_ref().and_then(|p| {
+                            let parsed = fs::read_to_string(p)
+                                .ok()
+                                .and_then(|s| s.trim().parse::<i64>().ok());
+                            let _ = fs::remove_file(p);
+                            parsed
+                        });
+                        let (mut code, mut stderr) = match wait_res {
+                            Ok(wv) => {
+                                let wait_ec = wv
+                                    .get("result")
+                                    .and_then(|r| r.get("wait"))
+                                    .and_then(|w| w.get("exitCode"))
+                                    .and_then(Value::as_i64)
+                                    .or_else(|| {
+                                        wv.get("result")
+                                            .and_then(|r| r.get("exitCode"))
+                                            .and_then(Value::as_i64)
+                                    });
+                                let effective_ec = match (wait_ec, sentinel_ec) {
+                                    (Some(n), _) if n != 0 => Some(n),
+                                    (_, Some(n)) if n != 0 => Some(n),
+                                    (Some(n), _) => Some(n),
+                                    (None, Some(n)) => Some(n),
+                                    (None, None) => crate::host_orca::status_handle(&handle)
+                                        .ok()
+                                        .and_then(|st| {
+                                            st.exit_cause
+                                                .as_str()
+                                                .filter(|k| *k != "unknown")
+                                                .map(|_| 0)
+                                        }),
+                                };
+                                match effective_ec {
+                                    Some(n) if n != 0 => (
+                                        n as i32,
+                                        format!(
+                                            "orca worker handle '{handle}' exited with code {n}"
                                         ),
-                                        _ => (0, String::new()),
-                                    }
+                                    ),
+                                    _ => (0, String::new()),
                                 }
-                                Err((c, m)) => (c, m),
-                            };
+                            }
+                            Err((c, m)) => {
+                                if let Some(n) = sentinel_ec
+                                    && n != 0
+                                {
+                                    (
+                                        n as i32,
+                                        format!(
+                                            "orca worker handle '{handle}' exited with code {n}"
+                                        ),
+                                    )
+                                } else {
+                                    (c, m)
+                                }
+                            }
+                        };
                         let end_res = crate::host_orca::end_handle(&handle);
                         host_cleanup = Some(end_res.is_ok());
                         if let Err(ce) = end_res
@@ -2003,5 +2086,95 @@ mod tests {
             "developer",
             3
         )));
+    }
+
+    #[test]
+    fn native_worker_argv_formats_client_flags() {
+        let make_spec = |client: &str, role: &str, model: &str, effort: &str| {
+            crate::launch_role::ResolvedRoleLaunch {
+                client: client.to_string(),
+                role: role.to_string(),
+                profile: "Standard".to_string(),
+                cold_id: "c1".to_string(),
+                model: model.to_string(),
+                effort: effort.to_string(),
+                role_prompt_path: String::new(),
+                author_client: None,
+                author_family: None,
+                evaluator_family: None,
+                cross_family_verified: None,
+            }
+        };
+
+        let claude_argv = build_native_worker_argv(
+            &make_spec("claude", "developer", "sonnet", ""),
+            false,
+            "hi",
+            None,
+        );
+        assert!(
+            claude_argv
+                .windows(2)
+                .any(|w| w == ["--permission-mode", "acceptEdits"])
+        );
+        assert!(
+            claude_argv
+                .windows(2)
+                .any(|w| w == ["--disallowedTools", "Agent"])
+        );
+
+        let codex_ro = build_native_worker_argv(
+            &make_spec("codex", "code-evaluator", "gpt-6.1-sol", "high"),
+            true,
+            "eval",
+            None,
+        );
+        assert!(codex_ro.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+        assert!(!codex_ro.iter().any(|a| a == "--add-dir"));
+
+        let out_dir = Path::new("/tmp/eval-out");
+        let codex_rw = build_native_worker_argv(
+            &make_spec("codex", "code-evaluator", "gpt-6.1-sol", "high"),
+            true,
+            "eval",
+            Some(out_dir),
+        );
+        assert!(
+            codex_rw
+                .windows(2)
+                .any(|w| w == ["--sandbox", "workspace-write"])
+        );
+        assert!(
+            codex_rw
+                .windows(2)
+                .any(|w| w == ["--add-dir", "/tmp/eval-out"])
+        );
+
+        let agy_embedded = build_native_worker_argv(
+            &make_spec(
+                "antigravity",
+                "developer",
+                "claude-sonnet-5-5-medium",
+                "medium",
+            ),
+            false,
+            "dev",
+            None,
+        );
+        assert!(
+            agy_embedded
+                .windows(2)
+                .any(|w| w == ["--mode", "accept-edits"])
+        );
+        assert!(!agy_embedded.iter().any(|a| a == "--effort"));
+
+        let agy_eval_plain = build_native_worker_argv(
+            &make_spec("antigravity", "code-evaluator", "custom-model", "high"),
+            true,
+            "eval",
+            None,
+        );
+        assert!(agy_eval_plain.windows(2).any(|w| w == ["--mode", "plan"]));
+        assert!(agy_eval_plain.windows(2).any(|w| w == ["--effort", "high"]));
     }
 }
