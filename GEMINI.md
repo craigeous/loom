@@ -1,6 +1,6 @@
 # GEMINI.md — loom (Antigravity Adapter)
 
-<!-- loom:project-instructions begin schema=loom-project-instructions/v1 sha256=4d229a7ac83968d84239c92c47ed91c8056f7bc9b3e5e1e70b3a5624bc002060 -->
+<!-- loom:project-instructions begin schema=loom-project-instructions/v1 sha256=26a0e568f981d265efd19ec2aa4e9d17a8a1e990210a93a261476580655d17ee -->
 ## Loom project instructions
 
 - Read `.docs/spec/README.md`, `.docs/status/handoff.md`, progress, then roadmap.
@@ -10,13 +10,14 @@
   landing mandatory (`loom-land` defaults to single-commit squash).
 - Specs change only through planner + cold plan evaluation. Remote verification and
   receipt establish `Landed`; never force-push a target.
-- Keep shared policy portable and client adapters thin. A (platform, harness)
-  pair is supported only in a release whose compatibility matrix lists it with
-  complete conformance evidence; there is no private or partial support tier. Evidence
-  from one platform or harness is not conformance for another.
-- Run `scripts/check`; native Rust `loom` owns runtime commands, hooks, and repository
-  validation (`loom validate` / `scripts/validate-repository`), with thin Bash 3.2+
-  shims (`Git 2.34+`, `jq 1.6+`).
+- Keep shared policy portable and client adapters thin (`orca`/`hc` authoring-only
+  hosts with isolated POSIX evaluators; ADR 0036). A (platform, harness) pair is
+  supported only in a release whose compatibility matrix lists it with complete
+  conformance evidence; there is no private or partial support tier. Evidence from
+  one platform or harness is not conformance for another.
+- Run `scripts/check`; native Rust `loom` owns runtime commands (`doctor`, `host`, `run`),
+  hooks, and repository validation (`loom validate` / `scripts/validate-repository`),
+  with thin Bash 3.2+ shims (`Git 2.34+`, `jq 1.6+`).
 - Antigravity workflows use `.agents/skills/loom-<name>/SKILL.md` routing to
   `plugins/loom/skills/loom-<name>/SKILL.md`; see specs 03, 04, 07, 08, and 10.
 <!-- loom:project-instructions end -->
@@ -49,5 +50,5 @@ For cross-family evaluation, pass `auto <evaluator-role> --routing-file <abs-pat
 ### 3. Workflows, Profiles & CLI
 
 - **Workflows & Profiles:** `.agents/skills/loom-*` thin adapters (`<= 20` lines) route to `plugins/loom/skills/loom-*/SKILL.md`. Choose `light` (skips plan-eval and 3-finder review on non-spec/non-ADR changes), `standard` (default), or `strict` (adds advisory pauses). Slices squash-land cleanly by default via `loom-land`.
-- **CLI & Hooks:** `<repo-root>/plugins/loom/bin/loom` dispatches `doctor`, `run` (`.git/loom/run.json` state machine), `decide` (optional SystemOne/Jev gate, off by default), and `validate` (`scripts/validate-repository --all`, checking thin adapters, schemas, links, docs state, and instruction digests without Node.js); git/PreToolUse hooks enforce author-neutral commits and role bounds.
+- **CLI & Hooks:** `<repo-root>/plugins/loom/bin/loom` dispatches `doctor`, `host` (`detect|status`), `run` (`.git/loom/run.json` state machine with `--host auto|direct|orca|hc`), `decide` (optional SystemOne/Jev gate, off by default), and `validate` (`scripts/validate-repository --all`, checking thin adapters, schemas, links, docs state, and instruction digests without Node.js); git/PreToolUse hooks enforce author-neutral commits and symmetric `hc`/`orca`/role bounds.
 - **Gates:** Verified gates ship in `plugins/loom/skills/loom-playbook/gates/` (`rust.md`, `shell.md`). Iterate on touched shell files with `shfmt`, `shellcheck`, `bash -n`, and `TMPDIR=/private/tmp bats ... </dev/null`; run `TMPDIR=/private/tmp LOOM_BATS_JOBS=4 scripts/check </dev/null` on candidates.

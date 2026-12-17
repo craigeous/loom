@@ -21,9 +21,10 @@ Schema: loom-project-instructions/v1
 - Approved specs are frozen and changed only by a planner plus cold plan evaluator.
 - The configured remote target and verified receipt establish `Landed`; local `main`
   is not publication authority and target refs are never force-pushed.
-- Loom has a portable shared core with thin client/host adapters. A (platform,
-  harness) pair is supported only in a release whose compatibility matrix lists it
-  with complete conformance evidence; there is no private or partial support tier.
+- Loom has a portable shared core with thin client/host adapters (`orca`/`hc` host
+  authoring only with isolated POSIX evaluators; ADR 0036). A (platform, harness)
+  pair is supported only in a release whose compatibility matrix lists it with
+  complete conformance evidence; there is no private or partial support tier.
   Evidence from one platform or harness is not conformance for another.
 - One canonical instruction digest renders Loom-owned blocks in root adapters.
 
@@ -31,7 +32,8 @@ Schema: loom-project-instructions/v1
 
 - Run `scripts/check` from any working directory; it performs the pinned metadata,
   format, lint, syntax, Bash runtime, link, and client-validation stages.
-- The native Rust `loom` CLI owns all runtime commands, hooks, and repository validation
+- The native Rust `loom` CLI owns all runtime commands, hooks, host orchestration
+  (`loom host`, `loom run --host auto|direct|orca|hc`), and repository validation
   (`loom validate` / `scripts/validate-repository`), with thin Bash 3.2+ shims
   (`Git 2.34+`, `jq 1.6+`) and the optional pinned `scripts/check` toolchain.
 
@@ -39,8 +41,8 @@ Schema: loom-project-instructions/v1
 
 - [`README.md`](../../README.md) — human installation, workflow profile, and CLI guide.
 - [`plugins/loom/`](../../plugins/loom/) — distribution manifests, adapters,
-  commands, roles, hooks, `bin/loom` (`doctor`, `run`, `decide`, `validate`, and all
-  helpers), and playbook.
+  commands, roles, hooks, `bin/loom` (`doctor`, `host`, `run`, `decide`, `validate`,
+  and all helpers), and playbook.
 - [Specs](../spec/README.md) and [ADRs](../ADR/README.md) — intended design and
   immutable decision history.
 - [Slice plans](../slice-plans/README.md) and [evaluations](../evaluations/README.md)

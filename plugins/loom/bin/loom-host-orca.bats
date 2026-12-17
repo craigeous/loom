@@ -14,6 +14,7 @@ setup_file() {
 }
 
 setup() {
+    unset ORCA_CLI_COMMAND LOOM_ORCA_BIN
     STUB_DIR="$BATS_TEST_TMPDIR/bin"
     mkdir -p "$STUB_DIR"
     STUB_LOG="$BATS_TEST_TMPDIR/orca.log"
@@ -26,15 +27,30 @@ for arg in "$@"; do
 done
 
 cmd="${1:-}"
-if [ "$cmd" != "terminal" ]; then
-    exit 99
+if [ "$cmd" = "--version" ]; then
+    echo "${STUB_ORCA_VERSION:-1.4.311}"
+    exit 0
 fi
+
 shift
 sub="${1:-}"
-shift
+shift || true
 
-case "$sub" in
-    show)
+case "$cmd:$sub" in
+    terminal:create)
+        if [ -n "${STUB_CREATE_EXIT:-}" ]; then
+            exit "$STUB_CREATE_EXIT"
+        fi
+        if [ -n "${STUB_CREATE_OUTPUT:-}" ]; then
+            printf '%s\n' "$STUB_CREATE_OUTPUT"
+            exit 0
+        fi
+        cat <<'JSON'
+{"ok":true,"result":{"terminal":{"handle":"term_created_1","tabId":"tab-1","processId":4242}}}
+JSON
+        exit 0
+        ;;
+    terminal:show)
         if [ -n "${STUB_SHOW_EXIT:-}" ]; then
             if [ -n "${STUB_SHOW_OUTPUT:-}" ]; then
                 printf '%s\n' "$STUB_SHOW_OUTPUT"
@@ -50,7 +66,7 @@ case "$sub" in
 JSON
         exit 0
         ;;
-    wait)
+    terminal:wait)
         if [ -n "${STUB_WAIT_EXIT:-}" ]; then
             exit "$STUB_WAIT_EXIT"
         fi
@@ -59,7 +75,7 @@ JSON
 JSON
         exit 0
         ;;
-    read)
+    terminal:read)
         if [ -n "${STUB_READ_EXIT:-}" ]; then
             if [ -n "${STUB_READ_OUTPUT:-}" ]; then
                 printf '%s\n' "$STUB_READ_OUTPUT"
@@ -75,7 +91,7 @@ JSON
         printf '{"ok":true,"result":{"terminal":{"handle":"my-term","status":"active","tail":[%s],"returnedLineCount":1000}}}\n' "$lines_json"
         exit 0
         ;;
-    close)
+    terminal:close)
         if [ -n "${STUB_CLOSE_EXIT:-}" ]; then
             if [ -n "${STUB_CLOSE_OUTPUT:-}" ]; then
                 printf '%s\n' "$STUB_CLOSE_OUTPUT"
@@ -91,6 +107,32 @@ JSON
 JSON
         exit 0
         ;;
+    agent:launch)
+        cat <<'JSON'
+{"ok":true,"result":{"outcome":{"kind":"terminal"},"terminal":{"handle":"term_agent_1"}}}
+JSON
+        exit 0
+        ;;
+    worktree:current)
+        cat <<'JSON'
+{"ok":true,"result":{"worktree":{"id":"repo::/tmp/wt","identity":{"key":"wt2:local:id1"},"path":"/tmp/wt","branch":"refs/heads/main","workspaceStatus":"in-progress","comment":"active"}}}
+JSON
+        exit 0
+        ;;
+    worktree:create)
+        cat <<'JSON'
+{"ok":true,"result":{"worktree":{"id":"repo::/tmp/wt-new","path":"/tmp/wt-new","branch":"refs/heads/loom/s1"}}}
+JSON
+        exit 0
+        ;;
+    worktree:set)
+        echo '{"ok":true}'
+        exit 0
+        ;;
+    worktree:rm)
+        echo '{"ok":true,"result":{"removed":true}}'
+        exit 0
+        ;;
     *)
         exit 99
         ;;
@@ -101,19 +143,76 @@ EOF
     export STUB_LOG
 }
 
-@test "launch exits 2 unconditionally without invoking orca" {
-    run "$HELPER" launch
+@test "launch refuses evaluator roles and below-floor orca before invoking terminal create" {
+    for role in plan-evaluator code-evaluator; do
+        : >"$STUB_LOG"
+        run "$HELPER" launch --role "$role" --worktree path:/tmp/wt --command "echo hi"
+        [ "$status" -eq 2 ]
+        [[ "$output" == *"forbidden: evaluator role"* ]]
+        [ ! -s "$STUB_LOG" ]
+    done
+
+    : >"$STUB_LOG"
+    STUB_ORCA_VERSION="1.4.249" run "$HELPER" launch --role developer --worktree path:/tmp/wt --command "echo hi"
     [ "$status" -eq 2 ]
-    [[ "$output" == *"unsupported: role launch on orca requires the owner-recorded probes (ADR 0034 sections 1 and 2)"* ]]
+    [[ "$output" == *"below required floor 1.4.250"* ]]
+    ! grep -qx "terminal" "$STUB_LOG"
+}
+
+@test "launch starts authoring terminal and agent sessions and honors ORCA_CLI_COMMAND precedence" {
+    run "$HELPER" launch --role developer --worktree path:/tmp/wt --title "loom:dev" --env EXTRA_VAR=abc --command "echo hi"
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '[.schema,.host,.mode,.role,.handle,.orcaVersion] | join("|")' <<<"$output")" = "loom-host-launch/v1|orca|terminal|developer|term_created_1|1.4.311" ]
+    grep -qx "terminal" "$STUB_LOG"
+    grep -qx "create" "$STUB_LOG"
+    grep -q "LOOM_ROLE='developer'" "$STUB_LOG"
+    grep -q "EXTRA_VAR='abc'" "$STUB_LOG"
+
+    : >"$STUB_LOG"
+    run "$HELPER" launch --mode agent --role planner --worktree path:/tmp/wt --agent codex --model gpt-6.1-sol --effort high --prompt "plan"
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '[.mode,.role,.agent,.handle] | join("|")' <<<"$output")" = "agent|planner|codex|term_agent_1" ]
+
+    # ORCA_CLI_COMMAND used when LOOM_ORCA_BIN unset; LOOM_ORCA_BIN wins when set
+    ALT_BIN="$BATS_TEST_TMPDIR/alt-orca"
+    ALT_LOG="$BATS_TEST_TMPDIR/alt.log"
+    cat >"$ALT_BIN" <<'EOF'
+#!/bin/bash
+printf 'ALT:%s\n' "$1" >>"${ALT_LOG:?}"
+if [ "$1" = "--version" ]; then echo "1.4.311"; exit 0; fi
+echo '{"ok":true,"result":{"worktree":{"id":"alt","identity":{"key":"k"},"path":"/alt","branch":"main","workspaceStatus":"todo","comment":""}}}'
+EOF
+    chmod 755 "$ALT_BIN"
+    export ALT_LOG
+    ORCA_CLI_COMMAND="$ALT_BIN" run "$HELPER" worktree-current
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.id' <<<"$output")" = "alt" ]
+    grep -q "ALT:worktree" "$ALT_LOG"
+
+    : >"$STUB_LOG"
+    LOOM_ORCA_BIN="$STUB_DIR/orca" ORCA_CLI_COMMAND="$ALT_BIN" run "$HELPER" worktree-current
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.path' <<<"$output")" = "/tmp/wt" ]
+}
+
+@test "worktree-create, worktree-set, and worktree-rm enforce validation and forward to orca" {
+    run "$HELPER" worktree-create --name slice-wt --branch loom/s1 --repo path:/repo --comment "loom: s1"
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '[.schema,.host,.name,.path] | join("|")' <<<"$output")" = "loom-host-worktree/v1|orca|slice-wt|/tmp/wt-new" ]
+
+    run "$HELPER" worktree-set --worktree path:/tmp/wt --comment "loom: dev" --workspace-status in-progress --unread
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.ok' <<<"$output")" = "true" ]
+
+    : >"$STUB_LOG"
+    run "$HELPER" worktree-rm --worktree current
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"refusing worktree-rm with relative selector"* ]]
     [ ! -s "$STUB_LOG" ]
 
-    run "$HELPER" launch t1 developer
-    [ "$status" -eq 2 ]
-    [ ! -s "$STUB_LOG" ]
-
-    LOOM_ORCA_BIN="$STUB_DIR/orca" run "$HELPER" launch --any-flag
-    [ "$status" -eq 2 ]
-    [ ! -s "$STUB_LOG" ]
+    run "$HELPER" worktree-rm --worktree path:/tmp/wt-new --force --delete-branch
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.ok' <<<"$output")" = "true" ]
 }
 
 @test "unknown subcommand exits 1 with empty stub log" {

@@ -190,5 +190,24 @@ Standard or Strict (checked mechanically via `loom-profile check-light` and
 4. **On break:** summarize what happened and ensure `.docs/status/handoff.md`
    reflects the next step.
 
+## Host Harnesses (Orca & Herdr)
+
+When invoked inside an **Orca** or **Herdr (`hc`)** session, `loom` detects the
+outer host automatically (`loom host detect` / `loom host status`):
+
+- **`loom run --execute --host auto|direct|orca|hc`:** defaults to `--host auto`
+  (`ORCA_*` -> `orca`, `HC_TERMINAL_ID` -> `hc`, else `direct`). Under `orca` or `hc`,
+  authoring roles (`researcher`, `planner`, `developer`) run in host-managed
+  terminals (`loom-host-orca` / `loom-host-hc`) with best-effort Orca sidebar
+  worktree status/comments (`--worktree` creates an Orca slice worktree, disable
+  UI writes via `--no-host-status`), and `--host-surface terminal|agent` selects
+  Orca terminal vs agent launch.
+- **Evaluator isolation is mandatory (ADR 0031 §5, ADR 0034 §2, ADR 0036):**
+  `plan-evaluator` and `code-evaluator` NEVER run inside Orca or `hc` terminals;
+  `loom run` strips all `ORCA_*`, `HC_*`, and `HERDR_*` variables and executes them
+  cross-family in isolated POSIX processes after tearing down host author terminals.
+- **Guard parity:** `role-governance-guard` denies both `hc` and `orca` CLI calls
+  from non-orchestrator (`LOOM_ROLE != orchestrator`) role sessions.
+
 For a single role pass instead of the full loop, use the one-off workflows
 (`loom-research`, `loom-plan`, `loom-eval-plan`, `loom-develop`, `loom-eval-code`).

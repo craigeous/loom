@@ -282,21 +282,36 @@ fn git_identity_guard() -> i32 {
     allow()
 }
 
-fn contains_hc_invocation(cmd: &str) -> bool {
-    let hc_join = cmd.replace("\\\\", "").replace("\\\n", "");
-    let mut hc_scan = String::with_capacity(hc_join.len());
-    for ch in hc_join.chars() {
+fn normalize_for_cli_scan(cmd: &str) -> String {
+    let joined = cmd.replace("\\\\", "").replace("\\\n", "");
+    let mut scan = String::with_capacity(joined.len());
+    for ch in joined.chars() {
         match ch {
             '"' | '\'' | '\\' => {}
-            '`' | '$' | '(' | ')' | ';' | '&' | '|' | '<' | '>' | '{' | '}' => hc_scan.push(' '),
-            other => hc_scan.push(other),
+            '`' | '$' | '(' | ')' | ';' | '&' | '|' | '<' | '>' | '{' | '}' => scan.push(' '),
+            other => scan.push(other),
         }
     }
+    scan
+}
+
+fn contains_hc_invocation(cmd: &str) -> bool {
+    let scan = normalize_for_cli_scan(cmd);
     static HC_RE: OnceLock<Regex> = OnceLock::new();
     let hc_re = HC_RE.get_or_init(|| {
         Regex::new(r"(^|[ \t])([^ \t]*/)?hc([ \t]|$)").expect("valid hc pattern regex")
     });
-    hc_scan.lines().any(|line| hc_re.is_match(line))
+    scan.lines().any(|line| hc_re.is_match(line))
+}
+
+fn contains_orca_invocation(cmd: &str) -> bool {
+    let scan = normalize_for_cli_scan(cmd);
+    static ORCA_RE: OnceLock<Regex> = OnceLock::new();
+    let orca_re = ORCA_RE.get_or_init(|| {
+        Regex::new(r"(^|[ \t])([^ \t]*/)?(orca|orca-dev|orca-ide)([ \t]|$)")
+            .expect("valid orca pattern regex")
+    });
+    scan.lines().any(|line| orca_re.is_match(line))
 }
 
 fn dequote_stage_abc(cmd: &str) -> Option<String> {
@@ -372,6 +387,13 @@ fn role_governance_guard() -> i32 {
             client,
             event,
             "Loom policy: hc is orchestrator-only; role sessions cannot call hc.",
+        );
+    }
+    if role != "orchestrator" && contains_orca_invocation(&cmd) {
+        return block(
+            client,
+            event,
+            "Loom policy: orca is orchestrator-only; role sessions cannot call orca.",
         );
     }
 
@@ -689,6 +711,26 @@ mod tests {
         assert!(contains_hc_invocation("h\"c\" ls"));
         assert!(contains_hc_invocation("h\\c ls"));
         assert!(!contains_hc_invocation("which-hc"));
+    }
+
+    #[test]
+    fn orca_scan_catches_paths_variants_obfuscation_and_allows_non_invocations() {
+        assert!(contains_orca_invocation("orca terminal list"));
+        assert!(contains_orca_invocation(
+            "/Applications/Orca.app/Contents/Resources/bin/orca status --json"
+        ));
+        assert!(contains_orca_invocation("orca-dev worktree list"));
+        assert!(contains_orca_invocation("orca-ide status"));
+        assert!(contains_orca_invocation(r#"sh -c "orca terminal read t1""#));
+        assert!(contains_orca_invocation("echo $(orca agent list)"));
+        assert!(contains_orca_invocation(r#"o"r"ca status"#));
+        assert!(contains_orca_invocation("o\\\nrca status"));
+        assert!(!contains_orca_invocation("loom-host-orca status t1"));
+        assert!(!contains_orca_invocation("cat src/host_orca.rs"));
+        assert!(!contains_orca_invocation(
+            "cat plugins/loom/adapters/hosts/orca-host-v1.json"
+        ));
+        assert!(!contains_orca_invocation("which-orca"));
     }
 
     #[test]

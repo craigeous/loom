@@ -3,6 +3,7 @@ pub mod decide;
 pub mod doctor;
 pub mod eval_workspace;
 pub mod hooks;
+pub mod host;
 pub mod host_hc;
 pub mod host_orca;
 pub mod land;

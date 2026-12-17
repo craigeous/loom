@@ -15,8 +15,9 @@ ADRs [0006](../ADR/0006-distribution-self-marketplace.md),
 [0031](../ADR/0031-herdr-as-an-hc-driven-client.md),
 [0032](../ADR/0032-release-client-mapping-and-retirement-of-dogfood-tier.md),
 [0033](../ADR/0033-narrow-v0.3-scope-and-retire-macos-checkpoint-tooling.md),
-[0034](../ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md), and
-[0035](../ADR/0035-native-rust-cli-and-tiered-workflow-profiles.md), informed by the
+[0034](../ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md),
+[0035](../ADR/0035-native-rust-cli-and-tiered-workflow-profiles.md), and
+[0036](../ADR/0036-host-aware-orca-and-herdr-execution.md), informed by the
 [approved dual-platform research](../research/2026-07-21-dual-platform-plugin-architecture.md).
 
 ## One distribution, two catalogs
@@ -319,4 +320,5 @@ sort | xargs shasum -a 256`. Each run's `logSha256` equals its manifest line; `o
 equals `shasum -a 256 MANIFEST.sha256`.
 
 Workflow-profile policy (`light` / `standard` / `strict`) and default single-commit squash
-landing are governed by ADRs 0028 and 0035.
+landing are governed by ADRs 0028 and 0035; host-aware authoring execution and isolated
+evaluator enforcement on Orca and Herdr (`hc`) are governed by ADR 0036.

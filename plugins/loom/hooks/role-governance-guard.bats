@@ -31,6 +31,7 @@ guard_codex() {
 ORCH="Loom policy: Orchestrators cannot run test suites directly; delegate to an external worker."
 EVAL="Loom policy: Evaluators are read-only and cannot mutate git history or checkout."
 HC="Loom policy: hc is orchestrator-only; role sessions cannot call hc."
+ORCA="Loom policy: orca is orchestrator-only; role sessions cannot call orca."
 HC_ROLES="researcher planner plan-evaluator developer code-evaluator foo"
 
 # hc_guard_denied <command> -- every non-orchestrator role, both wires
@@ -43,6 +44,19 @@ hc_guard_denied() {
         guard_codex "$r" "$1"
         [ "$status" -eq 0 ]
         jq -e --arg r "$HC" '.hookSpecificOutput == {hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}' <<<"$output"
+    done
+}
+
+# orca_guard_denied <command> -- every non-orchestrator role, both wires
+orca_guard_denied() {
+    local r
+    for r in $HC_ROLES; do
+        guard "$r" "$1"
+        [ "$status" -eq 2 ]
+        [ "$output" = "$ORCA" ]
+        guard_codex "$r" "$1"
+        [ "$status" -eq 0 ]
+        jq -e --arg r "$ORCA" '.hookSpecificOutput == {hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}' <<<"$output"
     done
 }
 
@@ -375,4 +389,32 @@ hc_wire_allowed() {
     run env -u LOOM_ROLE -u PLUGIN_ROOT -u CLAUDE_PLUGIN_ROOT "$LOOM_TEST_BASH" "$GUARD" <<<'not json'
     [ "$status" -eq 0 ]
     [ -z "$output" ]
+}
+
+@test "orca: direct, path, variant, shell, substitution, and obfuscated forms are denied for non-orchestrator roles" {
+    local c
+    for c in \
+        "orca status --json" \
+        "/Applications/Orca.app/Contents/Resources/bin/orca terminal list" \
+        "orca-dev worktree list" \
+        "orca-ide status" \
+        'sh -c "orca terminal read t1"' \
+        'echo $(orca agent list)' \
+        'o"r"ca status' \
+        $'o\\\nrca status'; do
+        orca_guard_denied "$c"
+    done
+}
+
+@test "orca: non-invocations and orchestrator / unset LOOM_ROLE remain allowed on both wires" {
+    local r c
+    for r in "" orchestrator $HC_ROLES; do
+        for c in "loom-host-orca status t1" "cat src/host_orca.rs" "cat orca-host-v1.json" "which-orca"; do
+            hc_wire_allowed "$r" "$c"
+        done
+    done
+    for c in "orca status --json" "orca terminal create --command ls"; do
+        hc_wire_allowed orchestrator "$c"
+        hc_wire_allowed "" "$c"
+    done
 }

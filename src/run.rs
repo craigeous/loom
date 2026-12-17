@@ -21,6 +21,11 @@ const USAGE: &str = "usage: loom run [options]
   --profile <profile>        light|standard|strict
   --risk <risk>              low|normal|high
   --client <client>          claude|codex|antigravity (default: codex)
+  --host <host>              auto|direct|orca|hc (default: auto)
+  --host-surface <surface>   terminal|agent (default: terminal, when --host orca)
+  --worktree                 Create an Orca-managed slice worktree when --execute under orca
+  --worker-timeout <secs>    Host worker wait timeout 1..=3600 (default: 900)
+  --no-host-status           Skip best-effort Orca/hc UI status & label updates
   --gate <cmd>               Gate command (default: scripts/check if present)
   --base <rev>               Base commit/ref for diff & check-light
   --remote <name>            Remote name for landing (default: origin)
@@ -35,7 +40,7 @@ const USAGE: &str = "usage: loom run [options]
   --execute                  Execute actions instead of dry-run planning
   --loop                     Iterate up to --max-steps (requires --execute)
   --max-steps <N>            Maximum steps per invocation (default: 1, or 10 with --loop)
-  --worker-cmd <cmd>         Shell command to execute a dispatched role
+  --worker-cmd <cmd>         Shell command to execute a dispatched role (optional with built-in runners)
   --json                     Emit single structured JSON object
   -h, --help                 Show this help";
 
@@ -68,6 +73,26 @@ fn is_valid_client(c: &str) -> bool {
     matches!(c, "claude" | "codex" | "antigravity")
 }
 
+fn is_valid_host(h: &str) -> bool {
+    matches!(h, "auto" | "direct" | "orca" | "hc")
+}
+
+fn is_valid_host_surface(s: &str) -> bool {
+    matches!(s, "terminal" | "agent")
+}
+
+fn parse_pos_int_range(raw: &str, max: u32) -> Option<u32> {
+    if raw.is_empty() || raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let val = raw.parse::<u32>().ok()?;
+    if val >= 1 && val <= max {
+        Some(val)
+    } else {
+        None
+    }
+}
+
 struct RunOpts {
     repo: PathBuf,
     slice: Option<String>,
@@ -75,6 +100,11 @@ struct RunOpts {
     profile: Option<String>,
     risk: Option<String>,
     client: String,
+    host: String,
+    host_surface: String,
+    worktree: bool,
+    worker_timeout: u32,
+    no_host_status: bool,
     gate: Option<String>,
     gate_explicit: bool,
     base: Option<String>,
@@ -103,6 +133,11 @@ fn parse_args(argv: &[String]) -> RunOpts {
         profile: None,
         risk: None,
         client: "codex".to_string(),
+        host: "auto".to_string(),
+        host_surface: "terminal".to_string(),
+        worktree: false,
+        worker_timeout: 900,
+        no_host_status: false,
         gate: None,
         gate_explicit: false,
         base: None,
@@ -175,6 +210,31 @@ fn parse_args(argv: &[String]) -> RunOpts {
                 }
                 opts.client = v;
             }
+            "--host" => {
+                let v = need_val("--host");
+                if !is_valid_host(&v) {
+                    fail_usage(&format!("invalid --host: {v}"));
+                }
+                opts.host = v;
+            }
+            "--host-surface" => {
+                let v = need_val("--host-surface");
+                if !is_valid_host_surface(&v) {
+                    fail_usage(&format!("invalid --host-surface: {v}"));
+                }
+                opts.host_surface = v;
+            }
+            "--worktree" => opts.worktree = true,
+            "--worker-timeout" => {
+                let raw = need_val("--worker-timeout");
+                let Some(n) = parse_pos_int_range(&raw, 3600) else {
+                    fail_usage(&format!(
+                        "--worker-timeout must be an integer between 1 and 3600: {raw}"
+                    ));
+                };
+                opts.worker_timeout = n;
+            }
+            "--no-host-status" => opts.no_host_status = true,
             "--gate" => {
                 opts.gate = Some(need_val("--gate"));
                 opts.gate_explicit = true;
@@ -934,50 +994,181 @@ fn append_attempt(attempts_path: &Path, record: &Value) {
     }
 }
 
-fn resolve_launch_descriptor(
-    bin_dir: &Path,
-    client: &str,
-    role: &str,
-    routing_path: &Path,
-) -> Value {
-    if client == "codex" {
-        return json!({
-            "client": client,
-            "role": role,
-            "mode": "cold-exec",
-            "command": bin_dir.join("loom-launch-role").display().to_string(),
-            "args": ["codex", role, "--routing-file", routing_path.display().to_string()],
-        });
+fn resolve_effective_host(requested: &str) -> (String, &'static str) {
+    if requested == "auto" {
+        let det = crate::host::detect_host();
+        (det.active_host.to_string(), det.detection_source)
+    } else {
+        (requested.to_string(), "flag")
     }
-    let res = run_sibling_helper(
-        bin_dir,
-        "loom-launch-role",
-        &[
-            client.to_string(),
-            role.to_string(),
-            "--routing-file".to_string(),
-            routing_path.display().to_string(),
-        ],
-    );
-    if res.code != 0 {
-        let err = if res.stderr.is_empty() {
-            format!("loom-launch-role exited {}", res.code)
-        } else {
-            res.stderr
-        };
-        return json!({"client": client, "role": role, "error": err});
-    }
-    serde_json::from_str(&res.stdout)
-        .unwrap_or_else(|_| json!({"client": client, "role": role, "raw": res.stdout}))
 }
 
-fn run_shell_command(cmd: &str, cwd: &Path, extra_env: &[(&str, &str)]) -> (i32, String) {
-    let mut command = Command::new("/bin/sh");
-    command
-        .arg("-c")
-        .arg(cmd)
-        .current_dir(cwd)
-        .stdin(Stdio::null());
+fn sanitize_orca_worktree_name(slice: &str) -> String {
+    let mut name = String::from("loom-");
+    for ch in slice.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            name.push(ch);
+        } else {
+            name.push('-');
+        }
+        if name.len() >= 64 {
+            break;
+        }
+    }
+    name
+}
+
+fn make_hc_term_name(role: &str, step: usize) -> String {
+    let short = match role {
+        "researcher" => "res",
+        "planner" => "pln",
+        "developer" => "dev",
+        _ => "wrk",
+    };
+    let mut name = format!("loom-{short}-s{step}-{}", std::process::id() % 10000);
+    name.truncate(32);
+    name
+}
+
+fn native_client_bin(client: &str) -> String {
+    let env_key = match client {
+        "claude" => "LOOM_CLAUDE_BIN",
+        "codex" => "LOOM_CODEX_BIN",
+        "antigravity" => "LOOM_AGY_BIN",
+        _ => "",
+    };
+    if !env_key.is_empty()
+        && let Ok(v) = std::env::var(env_key)
+        && !v.is_empty()
+    {
+        return v;
+    }
+    if client == "antigravity"
+        && let Ok(v) = std::env::var("LOOM_LAUNCH_ROLE_AGY_BIN")
+        && !v.is_empty()
+    {
+        return v;
+    }
+    match client {
+        "claude" => "claude".to_string(),
+        "codex" => "codex".to_string(),
+        "antigravity" => "agy".to_string(),
+        _ => client.to_string(),
+    }
+}
+
+fn build_role_brief(
+    role: &str,
+    artifact_path: &str,
+    slice_stem: &str,
+    review_mode: &str,
+    gate_cmd: &str,
+) -> String {
+    let label = if slice_stem.is_empty() {
+        role
+    } else {
+        slice_stem
+    };
+    let target = if artifact_path.is_empty() {
+        "the repository".to_string()
+    } else {
+        artifact_path.to_string()
+    };
+    let mut brief = format!(
+        "Role: {role}. Work on '{label}' using {target}. Follow plugins/loom/roles/{role}.md, keep commits author-neutral per ADR 0003, and return a concise status summary."
+    );
+    if !review_mode.is_empty() {
+        brief.push_str(&format!(" Review mode: {review_mode}."));
+    }
+    if role == "developer" && !gate_cmd.is_empty() {
+        brief.push_str(&format!(
+            " Ensure mechanical gate '{gate_cmd}' passes before committing."
+        ));
+    }
+    brief
+}
+
+fn build_native_worker_argv(
+    spec: &crate::launch_role::ResolvedRoleLaunch,
+    is_eval: bool,
+    brief: &str,
+) -> Vec<String> {
+    let bin = native_client_bin(&spec.client);
+    match spec.client.as_str() {
+        "claude" => vec![
+            bin,
+            "-p".to_string(),
+            brief.to_string(),
+            "--model".to_string(),
+            spec.model.clone(),
+            "--disallowedTools".to_string(),
+            "Agent".to_string(),
+        ],
+        "codex" => {
+            let mut argv = vec![bin, "exec".to_string(), "--ephemeral".to_string()];
+            if is_eval {
+                argv.push("--ignore-user-config".to_string());
+                argv.push("--strict-config".to_string());
+            }
+            argv.extend([
+                "--disable".to_string(),
+                "multi_agent".to_string(),
+                "--sandbox".to_string(),
+                if is_eval {
+                    "read-only".to_string()
+                } else {
+                    "workspace-write".to_string()
+                },
+                "--model".to_string(),
+                spec.model.clone(),
+                "-c".to_string(),
+                format!("model_reasoning_effort={}", spec.effort),
+                "-c".to_string(),
+                "tools.web_search=false".to_string(),
+                format!("$loom-{} {brief}", spec.role),
+            ]);
+            argv
+        }
+        "antigravity" => vec![
+            bin,
+            "-p".to_string(),
+            brief.to_string(),
+            "--model".to_string(),
+            spec.model.clone(),
+        ],
+        _ => vec![bin, brief.to_string()],
+    }
+}
+
+fn argv_to_shell_line(argv: &[String]) -> String {
+    argv.iter()
+        .map(|a| crate::host::sh_quote(a))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn run_command_direct(
+    shell_cmd: Option<&str>,
+    argv: &[String],
+    cwd: &Path,
+    extra_env: &[(&str, &str)],
+    scrub_host_env: bool,
+) -> (i32, String) {
+    let mut command = if let Some(cmd) = shell_cmd {
+        let mut c = Command::new("/bin/sh");
+        c.arg("-c").arg(cmd);
+        c
+    } else if !argv.is_empty() {
+        let mut c = Command::new(&argv[0]);
+        c.args(&argv[1..]);
+        c
+    } else {
+        return (1, "missing worker command and argv".to_string());
+    };
+    command.current_dir(cwd).stdin(Stdio::null());
+    if scrub_host_env {
+        crate::host::apply_evaluator_env_scrub(&mut command);
+    }
     for (k, v) in extra_env {
         command.env(k, v);
     }
@@ -988,6 +1179,31 @@ fn run_shell_command(cmd: &str, cwd: &Path, extra_env: &[(&str, &str)]) -> (i32,
         ),
         Err(e) => (1, e.to_string()),
     }
+}
+
+fn run_shell_command(cmd: &str, cwd: &Path, extra_env: &[(&str, &str)]) -> (i32, String) {
+    run_command_direct(Some(cmd), &[], cwd, extra_env, false)
+}
+
+fn update_host_status(
+    resolved_host: &str,
+    opts: &RunOpts,
+    repo_root: &Path,
+    slice_label: &str,
+    comment_suffix: &str,
+    workspace_status: Option<&str>,
+    unread: Option<bool>,
+) {
+    if !opts.execute || opts.no_host_status || resolved_host != "orca" {
+        return;
+    }
+    let worktree_sel = format!("path:{}", repo_root.display());
+    let comment = if slice_label.is_empty() {
+        format!("loom: {comment_suffix}")
+    } else {
+        format!("loom: {slice_label} {comment_suffix}")
+    };
+    let _ = crate::host_orca::worktree_set(&worktree_sel, Some(&comment), workspace_status, unread);
 }
 
 fn default_gate_for_repo(repo_root: &Path, opts: &RunOpts) -> Option<String> {
@@ -1043,8 +1259,25 @@ fn format_human(summary: &Value) -> String {
     let mut lines = vec![
         format!("loom run: repo={repo}"),
         format!("  init={init_mode} profile={p_sel} ({p_src}) recommended={p_rec}"),
-        format!("  action={action}{role_part}{target_part}"),
     ];
+    if let Some(h) = summary.get("host") {
+        let h_res = h
+            .get("resolved")
+            .and_then(Value::as_str)
+            .unwrap_or("direct");
+        let h_src = h
+            .get("detectionSource")
+            .and_then(Value::as_str)
+            .unwrap_or("default");
+        let h_iso = h
+            .get("evaluatorIsolation")
+            .and_then(Value::as_str)
+            .unwrap_or("isolated-posix");
+        lines.push(format!(
+            "  host={h_res} ({h_src}) evaluatorIsolation={h_iso}"
+        ));
+    }
+    lines.push(format!("  action={action}{role_part}{target_part}"));
     if let Some(reason) = d.and_then(|x| x.get("reason")).and_then(|v| v.as_str()) {
         lines.push(format!("  reason={reason}"));
     }
@@ -1087,14 +1320,108 @@ pub fn main(args: &[String]) -> i32 {
     };
 
     let bin_dir = plugin_bin_dir();
+    let (resolved_host, detection_source) = resolve_effective_host(&opts.host);
+    let mut active_repo = repo_ctx.repo_root.clone();
+    let mut created_worktree: Option<(String, Option<String>)> = None;
     let mut steps_executed: Vec<Value> = Vec::new();
     let mut final_exit: i32 = 0;
     let initial_exec_status = if opts.execute { "completed" } else { "dry-run" };
     let mut last_summary: Option<Value> = None;
 
+    if opts.execute
+        && opts.worktree
+        && resolved_host == "orca"
+        && matches!(repo_ctx.branch.as_str(), "main" | "master")
+    {
+        let init_mode_pre = detect_init_mode(&active_repo);
+        let artifacts_pre = scan_artifacts(&active_repo);
+        let slice_opt = opts.slice.clone().or_else(|| {
+            if init_mode_pre == "initialized" {
+                select_target(&artifacts_pre, &opts).map(|t| t.stem)
+            } else {
+                None
+            }
+        });
+        if let Some(stem) = slice_opt {
+            let wt_name = sanitize_orca_worktree_name(&stem);
+            let wt_branch = format!("loom/{stem}");
+            let repo_sel = format!("path:{}", active_repo.display());
+            let comment = format!("loom: {stem} [starting]");
+            match crate::host_orca::worktree_create(
+                &wt_name,
+                Some(&wt_branch),
+                Some(&repo_ctx.branch),
+                Some(&repo_sel),
+                Some(&comment),
+                "inherit",
+            ) {
+                Ok(wt_val) => {
+                    let wt_path = wt_val
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let wt_id = wt_val
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string);
+                    if wt_path.is_empty() || !Path::new(&wt_path).is_dir() {
+                        eprintln!(
+                            "loom run: orca worktree create returned non-existent directory: {wt_path}"
+                        );
+                        return 1;
+                    }
+                    active_repo = PathBuf::from(&wt_path);
+                    created_worktree = Some((wt_path, wt_id));
+                }
+                Err(e) => {
+                    let err_summary = json!({
+                        "schema": "loom-run-result/v1",
+                        "repo": active_repo.display().to_string(),
+                        "host": {
+                            "requested": opts.host,
+                            "resolved": resolved_host,
+                            "detectionSource": detection_source,
+                            "surface": opts.host_surface,
+                            "evaluatorIsolation": "isolated-posix",
+                        },
+                        "executionStatus": "worktree-failed",
+                        "worktreeError": e,
+                    });
+                    if opts.json {
+                        println!(
+                            "{}",
+                            serde_json::to_string(&err_summary).unwrap_or_default()
+                        );
+                    } else {
+                        eprintln!("loom run: worktree-failed: {e}");
+                    }
+                    return 1;
+                }
+            }
+        }
+    }
+
+    let host_meta = {
+        let mut hm = json!({
+            "requested": opts.host,
+            "resolved": resolved_host,
+            "detectionSource": detection_source,
+            "surface": opts.host_surface,
+            "evaluatorIsolation": "isolated-posix",
+        });
+        if let Some((ref wpath, ref wid)) = created_worktree {
+            hm["worktreePath"] = json!(wpath);
+            if let Some(id) = wid {
+                hm["worktreeId"] = json!(id);
+            }
+        }
+        hm
+    };
+
     let max_iter = if opts.execute { opts.max_steps } else { 1 };
     for step in 1..=max_iter {
-        let fresh = match inspect_repo(&repo_ctx.repo_root) {
+        let fresh = match inspect_repo(&active_repo) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("loom run: {e}");
@@ -1154,6 +1481,7 @@ pub fn main(args: &[String]) -> i32 {
             "profileSource": profile_info.source,
             "scope": opts.scope,
             "client": opts.client,
+            "host": host_meta,
             "gate": effective_gate,
             "lastAction": decision.get("action").cloned().unwrap_or(Value::Null),
             "lastRole": decision.get("role").cloned().unwrap_or(Value::Null),
@@ -1169,6 +1497,7 @@ pub fn main(args: &[String]) -> i32 {
             "repo": fresh.repo_root.display().to_string(),
             "initMode": init_mode,
             "profile": profile_info,
+            "host": host_meta,
             "decision": decision,
             "decide": decide,
             "stateFile": fresh.run_state_path.display().to_string(),
@@ -1178,6 +1507,11 @@ pub fn main(args: &[String]) -> i32 {
 
         let action = decision
             .get("action")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let target_stem = decision
+            .get("target")
+            .and_then(|t| t.get("stem"))
             .and_then(|v| v.as_str())
             .unwrap_or("");
 
@@ -1204,6 +1538,19 @@ pub fn main(args: &[String]) -> i32 {
         }
 
         if matches!(action, "pause" | "escalate" | "init") {
+            let reason = decision
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or(action);
+            update_host_status(
+                &resolved_host,
+                &opts,
+                &fresh.repo_root,
+                target_stem,
+                &format!("[{action}: {reason}]"),
+                None,
+                Some(true),
+            );
             summary["executionStatus"] = json!(action);
             last_summary = Some(summary);
             final_exit = 3;
@@ -1212,25 +1559,12 @@ pub fn main(args: &[String]) -> i32 {
 
         if action == "dispatch" {
             let role = decision.get("role").and_then(|v| v.as_str()).unwrap_or("");
-            let Some(worker_cmd) = opts.worker_cmd.as_deref() else {
-                summary["launchDescriptor"] =
-                    resolve_launch_descriptor(&bin_dir, &opts.client, role, &fresh.routing_path);
-                summary["executionStatus"] = json!("awaiting-worker");
-                last_summary = Some(summary);
-                final_exit = 3;
-                break;
-            };
-
             let artifact_path = decision
                 .get("target")
                 .and_then(|t| t.get("path"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            let slice_stem = decision
-                .get("target")
-                .and_then(|t| t.get("stem"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
+            let slice_stem = target_stem;
             let review_mode = decision
                 .get("reviewMode")
                 .and_then(|v| v.as_str())
@@ -1238,33 +1572,281 @@ pub fn main(args: &[String]) -> i32 {
             let gate_str = effective_gate.as_deref().unwrap_or("");
             let routing_str = fresh.routing_path.display().to_string();
             let repo_str = fresh.repo_root.display().to_string();
+            let is_eval = crate::host::is_evaluator_role(role);
 
-            let (worker_exit, worker_stderr) = run_shell_command(
-                worker_cmd,
-                &fresh.repo_root,
-                &[
-                    ("LOOM_ROLE", role),
-                    ("LOOM_CLIENT", &opts.client),
-                    ("LOOM_PROFILE", &profile_info.selected),
-                    ("LOOM_ACTION", action),
-                    ("LOOM_ARTIFACT", artifact_path),
-                    ("LOOM_SLICE", slice_stem),
-                    ("LOOM_REVIEW_MODE", review_mode),
-                    ("LOOM_ROUTING_FILE", &routing_str),
-                    ("LOOM_GATE", gate_str),
-                    ("LOOM_REPO", &repo_str),
-                ],
-            );
+            let (native_spec, worker_argv, worker_brief) = if opts.worker_cmd.is_none() {
+                let client_for_role = if is_eval {
+                    "auto"
+                } else {
+                    opts.client.as_str()
+                };
+                match crate::launch_role::resolve_role_launch_in_process(
+                    client_for_role,
+                    role,
+                    &fresh.routing_path,
+                    &fresh.repo_root,
+                ) {
+                    Ok(spec) => {
+                        let brief = build_role_brief(
+                            role,
+                            artifact_path,
+                            slice_stem,
+                            review_mode,
+                            gate_str,
+                        );
+                        let argv = build_native_worker_argv(&spec, is_eval, &brief);
+                        (Some(spec), argv, brief)
+                    }
+                    Err(err) => {
+                        summary["executionStatus"] = json!("launch-resolve-failed");
+                        summary["launchError"] = json!(err);
+                        last_summary = Some(summary);
+                        final_exit = 1;
+                        break;
+                    }
+                }
+            } else {
+                (None, Vec::new(), String::new())
+            };
+
+            let effective_client = native_spec
+                .as_ref()
+                .map(|s| s.client.as_str())
+                .unwrap_or(opts.client.as_str());
+            let step_host = if is_eval {
+                "direct"
+            } else {
+                resolved_host.as_str()
+            };
+
+            let mut worker_env: Vec<(&str, &str)> = vec![
+                ("LOOM_ROLE", role),
+                ("LOOM_CLIENT", effective_client),
+                ("LOOM_PROFILE", &profile_info.selected),
+                ("LOOM_ACTION", action),
+                ("LOOM_ARTIFACT", artifact_path),
+                ("LOOM_SLICE", slice_stem),
+                ("LOOM_REVIEW_MODE", review_mode),
+                ("LOOM_ROUTING_FILE", &routing_str),
+                ("LOOM_GATE", gate_str),
+                ("LOOM_REPO", &repo_str),
+                ("LOOM_HOST", step_host),
+                ("LOOM_LAUNCH_ROLE_ACTIVE", "1"),
+            ];
+            if is_eval {
+                worker_env.push(("LOOM_EVAL_ISOLATED", "1"));
+            }
+
+            if is_eval {
+                update_host_status(
+                    &resolved_host,
+                    &opts,
+                    &fresh.repo_root,
+                    slice_stem,
+                    &format!("[{role} via isolated-posix]"),
+                    Some("in-review"),
+                    None,
+                );
+            } else {
+                update_host_status(
+                    &resolved_host,
+                    &opts,
+                    &fresh.repo_root,
+                    slice_stem,
+                    &format!("[{role}]"),
+                    Some("in-progress"),
+                    None,
+                );
+            }
+
+            let dispatch_mode;
+            let mut host_handle: Option<String> = None;
+            let mut host_address: Option<String> = None;
+            let mut host_cleanup: Option<bool> = None;
+            let mut host_env_scrubbed: Option<bool> = None;
+
+            let (worker_exit, worker_stderr) = if is_eval {
+                dispatch_mode = "isolated-posix";
+                host_env_scrubbed = Some(true);
+                run_command_direct(
+                    opts.worker_cmd.as_deref(),
+                    &worker_argv,
+                    &fresh.repo_root,
+                    &worker_env,
+                    true,
+                )
+            } else if resolved_host == "orca" {
+                dispatch_mode = "host-orca";
+                let wt_sel = format!("path:{}", fresh.repo_root.display());
+                let launch_res = if opts.host_surface == "agent"
+                    && let Some(ref spec) = native_spec
+                {
+                    let effort_opt = (!spec.effort.is_empty()).then_some(spec.effort.as_str());
+                    crate::host_orca::launch_agent(
+                        &wt_sel,
+                        role,
+                        &spec.client,
+                        Some(&spec.model),
+                        effort_opt,
+                        Some(&worker_brief),
+                        "terminal",
+                    )
+                } else {
+                    let cmd_line = match opts.worker_cmd.as_deref() {
+                        Some(c) => c.to_string(),
+                        None => argv_to_shell_line(&worker_argv),
+                    };
+                    let title = if slice_stem.is_empty() {
+                        format!("loom:{role}")
+                    } else {
+                        format!("loom:{role}:{slice_stem}")
+                    };
+                    crate::host_orca::launch_terminal(&wt_sel, role, &title, &cmd_line, &worker_env)
+                };
+                match launch_res {
+                    Err(e) => (1, e),
+                    Ok(lv) => {
+                        let handle = lv
+                            .get("handle")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        host_handle = Some(handle.clone());
+                        let (mut code, mut stderr) =
+                            match crate::host_orca::wait_handle(&handle, opts.worker_timeout) {
+                                Ok(wv) => {
+                                    let ec = wv
+                                        .get("result")
+                                        .and_then(|r| r.get("wait"))
+                                        .and_then(|w| w.get("exitCode"))
+                                        .and_then(Value::as_i64);
+                                    match ec {
+                                        Some(n) if n != 0 => (
+                                            n as i32,
+                                            format!(
+                                                "orca worker handle '{handle}' exited with code {n}"
+                                            ),
+                                        ),
+                                        _ => (0, String::new()),
+                                    }
+                                }
+                                Err((c, m)) => (c, m),
+                            };
+                        let end_res = crate::host_orca::end_handle(&handle);
+                        host_cleanup = Some(end_res.is_ok());
+                        if let Err(ce) = end_res
+                            && code == 0
+                        {
+                            code = 2;
+                            stderr = format!("orca handle cleanup failed: {ce}");
+                        }
+                        (code, stderr)
+                    }
+                }
+            } else if resolved_host == "hc" {
+                dispatch_mode = "host-hc";
+                let term_name = make_hc_term_name(role, step);
+                let hc_argv = match opts.worker_cmd.as_deref() {
+                    Some(c) => vec!["/bin/sh".to_string(), "-c".to_string(), c.to_string()],
+                    None => worker_argv.clone(),
+                };
+                let slice_opt = (!slice_stem.is_empty()).then_some(slice_stem);
+                match crate::host_hc::launch_terminal(
+                    &term_name,
+                    role,
+                    &fresh.repo_root,
+                    slice_opt,
+                    &[],
+                    &worker_env,
+                    &hc_argv,
+                    false,
+                    false,
+                ) {
+                    Err(e) => (1, e),
+                    Ok(lv) => {
+                        host_handle = Some(term_name.clone());
+                        host_address = lv
+                            .get("address")
+                            .and_then(Value::as_str)
+                            .map(ToString::to_string);
+                        let (mut code, mut stderr) =
+                            match crate::host_hc::wait_terminal(&term_name, opts.worker_timeout) {
+                                Ok(_) => {
+                                    if let Ok(st) = crate::host_hc::status_terminal(&term_name)
+                                        && let Some(ec) = st.exit_code.as_i64()
+                                        && ec != 0
+                                    {
+                                        (
+                                            ec as i32,
+                                            format!(
+                                                "hc terminal '{term_name}' exited with code {ec}"
+                                            ),
+                                        )
+                                    } else {
+                                        (0, String::new())
+                                    }
+                                }
+                                Err((c, m)) => (c, m),
+                            };
+                        let end_res = crate::host_hc::end_terminal(&term_name);
+                        host_cleanup = Some(end_res.is_ok());
+                        if let Err(ce) = end_res
+                            && code == 0
+                        {
+                            code = 2;
+                            stderr = format!("hc terminal cleanup failed: {ce}");
+                        }
+                        (code, stderr)
+                    }
+                }
+            } else {
+                dispatch_mode = "direct";
+                run_command_direct(
+                    opts.worker_cmd.as_deref(),
+                    &worker_argv,
+                    &fresh.repo_root,
+                    &worker_env,
+                    false,
+                )
+            };
 
             let mut step_rec = json!({
                 "step": step,
                 "timestamp": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
                 "action": action,
                 "role": role,
+                "client": effective_client,
+                "host": step_host,
+                "requestedHost": resolved_host,
+                "dispatchMode": dispatch_mode,
                 "artifact": if artifact_path.is_empty() { Value::Null } else { json!(artifact_path) },
                 "slice": if slice_stem.is_empty() { Value::Null } else { json!(slice_stem) },
                 "workerExit": worker_exit,
             });
+            if let Some(ref hh) = host_handle {
+                step_rec["hostHandle"] = json!(hh);
+            }
+            if let Some(ref ha) = host_address {
+                step_rec["hostAddress"] = json!(ha);
+            }
+            if let Some(hc_ok) = host_cleanup {
+                step_rec["hostCleanup"] = json!(hc_ok);
+            }
+            if let Some(scrubbed) = host_env_scrubbed {
+                step_rec["hostEnvScrubbed"] = json!(scrubbed);
+            }
+            if let Some(ref spec) = native_spec {
+                step_rec["model"] = json!(spec.model);
+                if let Some(ref af) = spec.author_family {
+                    step_rec["authorFamily"] = json!(af);
+                }
+                if let Some(ref ef) = spec.evaluator_family {
+                    step_rec["evaluatorFamily"] = json!(ef);
+                }
+                if let Some(cfv) = spec.cross_family_verified {
+                    step_rec["crossFamilyVerified"] = json!(cfv);
+                }
+            }
 
             if worker_exit != 0 {
                 append_attempt(&fresh.attempts_path, &step_rec);
@@ -1354,6 +1936,15 @@ pub fn main(args: &[String]) -> i32 {
                     final_exit = if land_res.code == 3 { 3 } else { 1 };
                     break;
                 }
+                update_host_status(
+                    &resolved_host,
+                    &opts,
+                    &fresh.repo_root,
+                    slice_stem,
+                    "[Landed]",
+                    Some("completed"),
+                    Some(false),
+                );
                 summary["executionStatus"] = json!("landed");
                 last_summary = Some(summary);
                 continue;
@@ -1407,5 +1998,10 @@ mod tests {
             parse_status_field("# T\nStatus: Plan Review\n## Context\n"),
             Some("Plan Review".to_string())
         );
+        assert_eq!(sanitize_orca_worktree_name("fix.a/b"), "loom-fix-a-b");
+        assert!(crate::host_hc::valid_name(&make_hc_term_name(
+            "developer",
+            3
+        )));
     }
 }

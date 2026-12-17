@@ -33,9 +33,9 @@
         "helperDirectoryMustBeDirectChild": { "const": true },
         "reachableVerbs": {
           "type": "array",
-          "const": ["get", "wait", "events", "kill", "rm"]
+          "const": ["run", "get", "wait", "read", "events", "label", "kill", "rm"]
         },
-        "launch": { "const": "unsupported" }
+        "launch": { "const": "authoring-only" }
       }
     },
     {
@@ -68,9 +68,20 @@
         "helperDirectoryMustBeDirectChild": { "const": true },
         "reachableVerbs": {
           "type": "array",
-          "const": ["show", "wait", "read", "close"]
+          "const": [
+            "create",
+            "show",
+            "wait",
+            "read",
+            "close",
+            "agent-launch",
+            "worktree-current",
+            "worktree-create",
+            "worktree-set",
+            "worktree-rm"
+          ]
         },
-        "launch": { "const": "unsupported" }
+        "launch": { "const": "authoring-only" }
       }
     }
   ]

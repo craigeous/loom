@@ -12,7 +12,10 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::util::{is_executable_regular_file, plugin_bin_dir, run_cmd, run_git_cwd, sha256_file};
+use crate::util::{
+    atomic_write_json, is_executable_regular_file, plugin_bin_dir, run_cmd, run_git_cwd,
+    sha256_file,
+};
 
 pub const DEFAULT_COMPATIBILITY_RELEASE: &str = "0.3.0";
 
@@ -291,14 +294,24 @@ fn cmd_exists(bin: &str) -> bool {
     false
 }
 
-fn repo_field(client: &str, field: &str) -> LResult<Option<String>> {
-    let top_res = run_git_cwd(&["rev-parse", "--show-toplevel"]);
-    let top = if top_res.code == 0 && !top_res.stdout.is_empty() {
-        PathBuf::from(top_res.stdout)
-    } else {
-        env::current_dir().map_err(|_| LaunchErr::fail("cannot determine cwd"))?
-    };
-    let cfg = top.join(".docs/loom-models.json");
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedRoleLaunch {
+    pub client: String,
+    pub role: String,
+    pub profile: String,
+    pub cold_id: String,
+    pub model: String,
+    pub effort: String,
+    pub role_prompt_path: String,
+    pub author_client: Option<String>,
+    pub author_family: Option<String>,
+    pub evaluator_family: Option<String>,
+    pub cross_family_verified: Option<bool>,
+}
+
+fn repo_field_at(repo_root: &Path, client: &str, field: &str) -> LResult<Option<String>> {
+    let cfg = repo_root.join(".docs/loom-models.json");
     if !cfg.is_file() {
         return Ok(None);
     }
@@ -314,6 +327,16 @@ fn repo_field(client: &str, field: &str) -> LResult<Option<String>> {
         .and_then(|o| o.get(field))
         .and_then(Value::as_str)
         .map(|s| s.to_string()))
+}
+
+fn repo_field(client: &str, field: &str) -> LResult<Option<String>> {
+    let top_res = run_git_cwd(&["rev-parse", "--show-toplevel"]);
+    let top = if top_res.code == 0 && !top_res.stdout.is_empty() {
+        PathBuf::from(top_res.stdout)
+    } else {
+        env::current_dir().map_err(|_| LaunchErr::fail("cannot determine cwd"))?
+    };
+    repo_field_at(&top, client, field)
 }
 
 fn codex_ambient_field(key: &str) -> Option<Result<String, ()>> {
@@ -1238,6 +1261,323 @@ fn run_launch(args: &[String]) -> LResult<i32> {
     }
 }
 
+pub fn resolve_role_launch_in_process(
+    client_arg: &str,
+    role: &str,
+    routing_file: &Path,
+    repo_root: &Path,
+) -> Result<ResolvedRoleLaunch, String> {
+    if client_arg != "auto" && !CLIENTS.contains(&client_arg) {
+        return Err(format!("invalid client: {client_arg}"));
+    }
+    if !ROLES.contains(&role) {
+        return Err(format!("invalid role: {role}"));
+    }
+    if !routing_file.is_absolute() {
+        return Err("routing file must be an absolute path".to_string());
+    }
+    if is_symlink_path(routing_file) {
+        return Err("routing file is symlinked".to_string());
+    }
+
+    let is_author = matches!(role, "researcher" | "planner" | "developer");
+    let is_eval = matches!(role, "plan-evaluator" | "code-evaluator");
+
+    let mut rjson = if routing_file.is_file() {
+        let raw = fs::read_to_string(routing_file)
+            .map_err(|e| format!("cannot read routing file: {e}"))?;
+        let v: Value =
+            serde_json::from_str(&raw).map_err(|_| "routing file is not valid JSON".to_string())?;
+        if v.get("schema").and_then(Value::as_str) != Some("loom-role-routing/v1") {
+            return Err("routing file schema mismatch".to_string());
+        }
+        v
+    } else if is_author {
+        serde_json::json!({
+            "schema": "loom-role-routing/v1",
+            "requireCrossFamilyEval": true,
+            "routes": {}
+        })
+    } else {
+        return Err(
+            "cross-family evaluation required but routing.json is missing author provenance"
+                .to_string(),
+        );
+    };
+
+    let mut author_client = String::new();
+    let mut author_model = String::new();
+    if is_eval {
+        let routes = rjson.get("routes");
+        let author_keys: &[&str] = match role {
+            "plan-evaluator" => &["planner", "researcher"],
+            "code-evaluator" => &["developer", "planner", "researcher"],
+            _ => &[],
+        };
+        for key in author_keys {
+            if let Some(ac) = routes
+                .and_then(|r| r.get(*key))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                author_client = ac.to_string();
+                if let Some(am) = routes
+                    .and_then(|r| r.get(format!("{key}-model")))
+                    .and_then(Value::as_str)
+                {
+                    author_model = am.to_string();
+                }
+                break;
+            }
+        }
+    }
+
+    let mut client = client_arg.to_string();
+    if client == "auto" {
+        if let Some(rc) = rjson
+            .get("routes")
+            .and_then(|r| r.get(role))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            if !CLIENTS.contains(&rc) {
+                return Err(format!("invalid routed client for role {role}: {rc}"));
+            }
+            client = rc.to_string();
+        } else if is_eval {
+            if author_client.is_empty() {
+                return Err(
+                    "cross-family evaluation required but no author provenance found in routing.json"
+                        .to_string(),
+                );
+            }
+            let author_family_for_auto = match author_client.as_str() {
+                "claude" => "anthropic",
+                "codex" => "openai",
+                "antigravity" => {
+                    if author_model.is_empty()
+                        || matches!(author_model.as_str(), "flash" | "inherit" | "pro")
+                    {
+                        return Err(
+                            "author model must be a concrete model identifier, not an alias"
+                                .to_string(),
+                        );
+                    }
+                    model_family("antigravity", &author_model).ok_or_else(|| {
+                        format!(
+                            "cannot deterministically resolve author model family: {author_model}"
+                        )
+                    })?
+                }
+                _ => return Err(format!("invalid author client: {author_client}")),
+            };
+            client = next_client_in_cycle(&author_client, author_family_for_auto)
+                .ok_or_else(|| format!("cannot resolve auto client for author: {author_client}"))?
+                .to_string();
+        } else {
+            return Err(format!(
+                "auto client requires existing route in routing.json for role: {role}"
+            ));
+        }
+    }
+
+    let script_dir = fs::canonicalize(plugin_bin_dir())
+        .map_err(|_| "cannot canonicalize script directory".to_string())?;
+    let root = script_dir
+        .parent()
+        .and_then(|p| fs::canonicalize(p).ok())
+        .ok_or_else(|| "cannot canonicalize plugin root".to_string())?;
+
+    let matrix_path = root.join(format!(
+        "adapters/compatibility/v{DEFAULT_COMPATIBILITY_RELEASE}.json"
+    ));
+    if !matrix_path.exists() || is_symlink_path(&matrix_path) {
+        return Err("compatibility matrix is missing or symlinked".to_string());
+    }
+    let matrix_raw = fs::read_to_string(&matrix_path)
+        .map_err(|_| "cannot read compatibility matrix".to_string())?;
+    let matrix_json: Value = serde_json::from_str(&matrix_raw)
+        .map_err(|_| "compatibility matrix is not valid JSON".to_string())?;
+
+    let rk = role_key(role);
+    let profile = matrix_json
+        .get("profiles")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter().find(|p| {
+                p.get("consumers")
+                    .and_then(Value::as_array)
+                    .map(|c| c.iter().any(|item| item.as_str() == Some(rk)))
+                    .unwrap_or(false)
+            })
+        })
+        .and_then(|p| p.get("profile"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("no profile mapped for role: {role}"))?
+        .to_string();
+
+    let model_in = repo_field_at(repo_root, &client, "model")
+        .map_err(|e| e.msg.unwrap_or_else(|| "repo model error".to_string()))?
+        .unwrap_or_default();
+    if !model_in.is_empty() && !valid_model(&client, &model_in) {
+        return Err(format!("invalid repository model for {client}: {model_in}"));
+    }
+    let effort_in = repo_field_at(repo_root, &client, "effort")
+        .map_err(|e| e.msg.unwrap_or_else(|| "repo effort error".to_string()))?
+        .unwrap_or_default();
+    if !effort_in.is_empty() && !valid_effort(&effort_in) {
+        return Err(format!(
+            "invalid repository effort for {client}: {effort_in}"
+        ));
+    }
+
+    let (resolved_model, resolved_effort) = match client.as_str() {
+        "claude" => {
+            let sel = matrix_field(&matrix_json, &profile, "claude", "selector")
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("no Claude selector mapped for profile: {profile}"))?;
+            let m = if model_in.is_empty() { sel } else { model_in };
+            (m, effort_in)
+        }
+        "codex" => {
+            let m = if !model_in.is_empty() {
+                model_in
+            } else if let Some(amb) =
+                codex_ambient_model().map_err(|e| e.msg.unwrap_or_default())?
+            {
+                amb
+            } else {
+                matrix_field(&matrix_json, &profile, "codex", "model").unwrap_or_default()
+            };
+            let ef = if !effort_in.is_empty() {
+                effort_in
+            } else if let Some(amb) =
+                codex_ambient_effort().map_err(|e| e.msg.unwrap_or_default())?
+            {
+                amb
+            } else {
+                matrix_field(&matrix_json, &profile, "codex", "effort").unwrap_or_default()
+            };
+            if m.is_empty() || ef.is_empty() {
+                return Err(format!(
+                    "missing Codex model or effort for profile: {profile}"
+                ));
+            }
+            (m, ef)
+        }
+        "antigravity" => {
+            let ag_effort = if !effort_in.is_empty() {
+                effort_in
+            } else {
+                match profile.as_str() {
+                    "Economy" => "low".to_string(),
+                    "Standard" => "medium".to_string(),
+                    "Deep review" => "high".to_string(),
+                    _ => {
+                        return Err(format!(
+                            "unsupported profile for Antigravity model mapping: {profile}"
+                        ));
+                    }
+                }
+            };
+            let m = if !model_in.is_empty() {
+                model_in
+            } else if let Some(picked) = agy_models()
+                .map_err(|e| e.msg.unwrap_or_default())?
+                .and_then(|models| agy_pick(&models, &profile, &ag_effort))
+            {
+                picked
+            } else {
+                matrix_field(&matrix_json, &profile, "antigravity", "model").unwrap_or_default()
+            };
+            if m.is_empty() || matches!(m.as_str(), "flash" | "inherit" | "pro") {
+                return Err(format!(
+                    "missing concrete Antigravity model for profile: {profile}"
+                ));
+            }
+            (m, ag_effort)
+        }
+        _ => unreachable!(),
+    };
+
+    if is_author {
+        let routes = rjson
+            .as_object_mut()
+            .and_then(|o| o.get_mut("routes"))
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| "cannot update routing file routes object".to_string())?;
+        routes.insert(role.to_string(), Value::String(client.clone()));
+        routes.insert(
+            format!("{role}-model"),
+            Value::String(resolved_model.clone()),
+        );
+        atomic_write_json(routing_file, &rjson)?;
+    }
+
+    let mut ac_out = None;
+    let mut af_out = None;
+    let mut ef_out = None;
+    let mut cfv_out = None;
+    if is_eval {
+        if author_client.is_empty() {
+            return Err(
+                "cross-family evaluation required but no author client was supplied".to_string(),
+            );
+        }
+        if client == author_client {
+            return Err(format!(
+                "cross-family evaluation violation: {role} client ({client}) matches author client ({author_client})"
+            ));
+        }
+        let author_family = match author_client.as_str() {
+            "claude" => "anthropic",
+            "codex" => "openai",
+            "antigravity" => model_family("antigravity", &author_model).ok_or_else(|| {
+                format!("cannot deterministically resolve author model family: {author_model}")
+            })?,
+            _ => return Err(format!("invalid author client: {author_client}")),
+        };
+        let evaluator_family = model_family(&client, &resolved_model).ok_or_else(|| {
+            format!("cannot deterministically resolve evaluator model family: {resolved_model}")
+        })?;
+        if evaluator_family == author_family {
+            return Err(format!(
+                "cross-family evaluation violation: evaluator model family ({evaluator_family}) matches author model family ({author_family})"
+            ));
+        }
+        ac_out = Some(author_client);
+        af_out = Some(author_family.to_string());
+        ef_out = Some(evaluator_family.to_string());
+        cfv_out = Some(true);
+    }
+
+    let roles_dir_raw = root.join("roles");
+    let roles_dir = fs::canonicalize(&roles_dir_raw)
+        .map_err(|_| "cannot canonicalize roles directory".to_string())?;
+    let role_path = roles_dir.join(format!("{role}.md"));
+    if !role_path.is_file() || is_symlink_path(&role_path) {
+        return Err(format!(
+            "canonical role contract is missing or symlinked: {role}"
+        ));
+    }
+
+    let cid = cold_id().map_err(|e| e.msg.unwrap_or_default())?;
+    Ok(ResolvedRoleLaunch {
+        client,
+        role: role.to_string(),
+        profile,
+        cold_id: cid,
+        model: resolved_model,
+        effort: resolved_effort,
+        role_prompt_path: role_path.to_string_lossy().into_owned(),
+        author_client: ac_out,
+        author_family: af_out,
+        evaluator_family: ef_out,
+        cross_family_verified: cfv_out,
+    })
+}
+
 pub fn main(args: &[String]) -> i32 {
     match run_launch(args) {
         Ok(rc) => rc,
@@ -1300,5 +1640,27 @@ mod tests {
         let id1 = cold_id().unwrap();
         let id2 = cold_id().unwrap();
         assert_ne!(id1, id2);
+    }
+
+    #[test]
+    fn in_process_launch_rotates_cross_family_via_routing_file() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let tmp = std::env::temp_dir().join(format!("loom-lr-ut-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let routing = tmp.join("routing.json");
+
+        let dev = resolve_role_launch_in_process("codex", "developer", &routing, &root).unwrap();
+        assert_eq!(dev.client, "codex");
+        assert!(routing.is_file());
+
+        let eval =
+            resolve_role_launch_in_process("auto", "code-evaluator", &routing, &root).unwrap();
+        assert_eq!(eval.client, "claude");
+        assert_eq!(eval.author_family.as_deref(), Some("openai"));
+        assert_eq!(eval.evaluator_family.as_deref(), Some("anthropic"));
+        assert_eq!(eval.cross_family_verified, Some(true));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

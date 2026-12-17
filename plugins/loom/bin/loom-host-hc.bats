@@ -14,6 +14,7 @@ setup_file() {
 }
 
 setup() {
+    unset LOOM_HC_BIN HC_TERMINAL_ID
     STUB_DIR="$BATS_TEST_TMPDIR/bin"
     mkdir -p "$STUB_DIR"
     STUB_LOG="$BATS_TEST_TMPDIR/hc.log"
@@ -26,6 +27,33 @@ for arg in "$@"; do
 done
 verb="${1:-}"
 case "$verb" in
+    --version)
+        echo "hc ${STUB_HC_VERSION:-0.1.16}"
+        exit 0
+        ;;
+    run)
+        if [ -n "${STUB_RUN_EXIT:-}" ]; then
+            exit "$STUB_RUN_EXIT"
+        fi
+        if [ -n "${STUB_RUN_OUTPUT:-}" ]; then
+            printf '%s\n' "$STUB_RUN_OUTPUT"
+            exit 0
+        fi
+        echo '{"address":"t7","name":"dev-1","state":"active"}'
+        exit 0
+        ;;
+    read)
+        if [ -n "${STUB_READ_EXIT:-}" ]; then
+            exit "$STUB_READ_EXIT"
+        fi
+        for i in 1 2 3 4 5; do
+            printf 'screen line %d\n' "$i"
+        done
+        exit 0
+        ;;
+    label)
+        exit "${STUB_LABEL_EXIT:-0}"
+        ;;
     get)
         if [ -n "${STUB_GET_EXIT:-}" ]; then
             exit "$STUB_GET_EXIT"
@@ -72,19 +100,54 @@ EOF
     export STUB_LOG
 }
 
-@test "launch exits 2 unconditionally without invoking hc" {
-    run "$HELPER" launch
-    [ "$status" -eq 2 ]
-    [[ "$output" == *"unsupported: role launch on hc requires the owner-recorded probes (ADR 0031 section 6)"* ]]
-    [ ! -s "$STUB_LOG" ]
+@test "launch refuses evaluator roles and below-floor hc before invoking hc run" {
+    for role in plan-evaluator code-evaluator; do
+        : >"$STUB_LOG"
+        run "$HELPER" launch --role "$role" --name eval-1 --cwd /tmp/repo -- echo hi
+        [ "$status" -eq 2 ]
+        [[ "$output" == *"forbidden: evaluator role"* ]]
+        [ ! -s "$STUB_LOG" ]
+    done
 
-    run "$HELPER" launch t1 developer
+    : >"$STUB_LOG"
+    STUB_HC_VERSION="0.1.15" run "$HELPER" launch --role developer --name dev-1 --cwd /tmp/repo -- echo hi
     [ "$status" -eq 2 ]
-    [ ! -s "$STUB_LOG" ]
+    [[ "$output" == *"below required floor 0.1.16"* ]]
+    ! grep -qx "run" "$STUB_LOG"
+}
 
-    LOOM_HC_UNVERIFIED=1 LOOM_HC_BIN="$STUB_DIR/hc" run "$HELPER" launch --any-flag
+@test "launch invokes hc run with authoring invariants, returns loom-host-launch/v1, and checks first_message" {
+    run "$HELPER" launch --role developer --name dev-1 --cwd /tmp/repo --slice s1 --label tag=v1 --env FOO=bar -- echo hi
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '[.schema,.host,.role,.name,.address,.hcVersion] | join("|")' <<<"$output")" = "loom-host-launch/v1|hc|developer|dev-1|t7|0.1.16" ]
+    grep -qx -- "--bg" "$STUB_LOG"
+    grep -qx -- "--no-notify" "$STUB_LOG"
+    grep -qx "loom_role=developer" "$STUB_LOG"
+    grep -qx "loom_slice=s1" "$STUB_LOG"
+    grep -qx "LOOM_ROLE=developer" "$STUB_LOG"
+    grep -qx "FOO=bar" "$STUB_LOG"
+
+    STUB_RUN_OUTPUT='{"address":"t8","first_message":{"sent":false,"reason":"prompt_not_ready"}}' \
+        run "$HELPER" launch --role developer --name dev-2 --cwd /tmp/repo -- echo hi
     [ "$status" -eq 2 ]
-    [ ! -s "$STUB_LOG" ]
+    [[ "$output" == *"first_message_not_sent"* ]]
+}
+
+@test "read and label validate arguments and forward cleanly" {
+    run "$HELPER" read my-term --lines 3
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 3 ]
+    [ "${lines[0]}" = "screen line 1" ]
+
+    STUB_READ_EXIT=4 run "$HELPER" read my-term --lines 3
+    [ "$status" -eq 2 ]
+
+    run "$HELPER" label my-term loom_status=Implemented
+    [ "$status" -eq 0 ]
+    grep -qx "label" "$STUB_LOG"
+
+    run "$HELPER" label my-term invalidlabel
+    [ "$status" -eq 2 ]
 }
 
 @test "unknown subcommand exits 1 with empty stub log" {

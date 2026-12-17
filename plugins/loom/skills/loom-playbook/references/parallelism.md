@@ -145,6 +145,13 @@ status replication.
 git worktree add -b <slice-branch> <session-owned-path> main
 ```
 
+**Inside an Orca host session (optional, [ADR 0036](../../../../../.docs/ADR/0036-host-aware-orca-and-herdr-execution.md)):** use Orca-managed worktrees so tabs, status, and cleanup stay synchronized with the Orca UI (or pass `--worktree` to `loom run --execute --host orca`):
+
+```
+loom-host-orca worktree-create --name loom-<slice> --branch loom/<slice> --repo path:<repo-root> --comment "loom: <slice> [starting]"
+loom-host-orca worktree-set --worktree path:<worktree-path> --workspace-status in-progress --comment "loom: <slice> [developer]"
+```
+
 **Multi-session (owner opt-in):** before creating the worktree, register the claim
 via `loom-coord`. The lock serializes claim registration (which writes only
 `refs/loom/*`) and the short publish section only:
@@ -260,6 +267,8 @@ never-edit-code Core rule (`orchestration.md`).
 git worktree remove <worktree-path>    # add -f if the worktree is unclean
 git worktree prune                     # run periodically (e.g. before a new wave)
                                        # to clear orphaned/missing worktrees
+# Or when removing an Orca-managed slice worktree after proof:
+loom-host-orca worktree-rm --worktree path:<worktree-path> [--delete-branch]
 ```
 
 Stale worktrees consume disk and may leave stale `index.lock` files. Remove every

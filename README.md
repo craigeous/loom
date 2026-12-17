@@ -25,7 +25,7 @@ A thin orchestrator (or the deterministic `loom run` CLI) selects the workflow p
 ### Prerequisites & Supported Platforms
 
 - **OS:** macOS 14+ on Apple silicon (`arm64`) for `v0.2.0` and `v0.3.0`. Ubuntu 22.04/24.04 x86-64 moves to `v0.4.0` (M10); macOS Intel, Native Windows, PowerShell, Git Bash/MSYS2, Cygwin, and WSL are unsupported.
-- **Runtime tools:** Native Rust binary ([`Cargo.toml`](Cargo.toml)) for all `loom` subcommands and hooks (`doctor`, `run`, `decide`, `validate`, `profile`, `verify-identity`, `resolve-helper`, `hook`, `land`, `launch-role`, `host-hc`, `host-orca`, `coord`, `review`, `eval-workspace`); **Bash 3.2+**, **Git 2.34+**, and **jq 1.6+** for thin wrapper shims and test harnesses (zero Node.js required for runtime or `loom validate`).
+- **Runtime tools:** Native Rust binary ([`Cargo.toml`](Cargo.toml)) for all `loom` subcommands and hooks (`doctor`, `host`, `run`, `decide`, `validate`, `profile`, `verify-identity`, `resolve-helper`, `hook`, `land`, `launch-role`, `host-hc`, `host-orca`, `coord`, `review`, `eval-workspace`); **Bash 3.2+**, **Git 2.34+**, and **jq 1.6+** for thin wrapper shims and test harnesses (zero Node.js required for runtime or `loom validate`).
 - **Clients & hosts:** Claude Code `>= 2.1.216`, Codex CLI `>= 0.144.6`, Antigravity CLI `>= 1.4.12`, plus hosts Orca `>= 1.4.250` and Herdr (`hc`) `>= 0.1.16` ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)). Newer client versions require release evidence per [spec 10](.docs/spec/10-packaging.md).
 - **Plugin dependencies:** none (zero external plugin dependencies).
 
@@ -167,13 +167,28 @@ Loom confirms scope and any owner `--claimed-gate` pauses, drafts and evaluates 
 # Dry-run inspection (safe, read-only plan + persisted state snapshot in .git/loom/run.json)
 loom run --repo /path/to/repo --profile light --json
 
-# Automated step/loop execution when you supply a worker command + gate
+# Automated step/loop execution inside Orca, Herdr (hc), or direct CLI
 loom run --repo /path/to/repo --slice my-fix --profile light \
-  --gate "npm test" --execute --loop --worker-cmd "<your-agent-runner>"
+  --gate "npm test" --host auto --execute --loop
+
+# Same with Orca worktree creation and custom runner override
+loom run --repo /path/to/repo --slice my-fix --profile light \
+  --host orca --worktree --gate "npm test" --execute --loop --worker-cmd "<your-agent-runner>"
 
 # Resume past a Strict advisory pause or --claimed-gate checkpoint
 loom run --repo /path/to/repo --approve-pause --execute
 ```
+
+### Using Loom Inside Orca & Herdr (`hc`) ([ADR 0036](.docs/ADR/0036-host-aware-orca-and-herdr-execution.md))
+
+- **Automatic host detection & diagnostics:**
+  ```sh
+  loom host detect --json
+  loom host status --repo /path/to/repo --json
+  ```
+  When running inside Orca (`ORCA_*` set) or Herdr (`HC_TERMINAL_ID` set), `--host auto` automatically routes authoring roles (`researcher`, `planner`, `developer`) to `loom-host-orca` or `loom-host-hc` terminals, optionally creates Orca slice worktrees (`--worktree`), and pushes best-effort Orca sidebar comments/statuses (`in-progress` / `in-review` / `completed`).
+- **Mandatory evaluator isolation:** Evaluator roles (`plan-evaluator`, `code-evaluator`) NEVER execute inside Orca or `hc` terminals; `loom run` tears down host author terminals, strips all `ORCA_*`/`HC_*`/`HERDR_*` variables, and runs evaluators cross-family in isolated POSIX processes.
+- **Role-governance guards:** Non-orchestrator roles are mechanically blocked from calling either `hc` or `orca` directly.
 
 ---
 
@@ -181,29 +196,33 @@ loom run --repo /path/to/repo --approve-pause --execute
 
 ### Top-Level `loom` CLI ([`plugins/loom/bin/loom`](plugins/loom/bin/loom))
 
-`loom` provides four primary user-facing subcommands:
+`loom` provides five primary user-facing subcommands:
 
 ```sh
 # 1. Read-only foundation & repo diagnostics
-loom doctor [--json] [--repo <path>]
+loom doctor [--json]
 
-# 2. Deterministic state-machine driver (dry-run by default; add --execute / --loop to run steps)
+# 2. Host detection & live Orca / Herdr (hc) diagnostics
+loom host <detect|status> [--repo <path>] [--json]
+
+# 3. Deterministic state-machine driver (dry-run by default; add --execute / --loop to run steps)
 loom run [--repo <path>] [--slice <name>] [--scope research|adr|plan|implement|slice|full] \
          [--profile light|standard|strict] [--risk low|normal|high] \
-         [--client claude|codex|antigravity] [--gate <cmd>] [--base <rev>] \
-         [--remote <name>] [--target-ref <ref>] [--session <sid>] \
+         [--client claude|codex|antigravity] [--host auto|direct|orca|hc] \
+         [--host-surface terminal|agent] [--worktree] [--worker-timeout <secs>] [--no-host-status] \
+         [--gate <cmd>] [--base <rev>] [--remote <name>] [--target-ref <ref>] [--session <sid>] \
          [--evidence <file>] [--finalize <cmd>] [--claimed-gate <gate>] [--approve-pause] \
          [--decide | --require-decide] [--execute [--loop] [--max-steps <N>] [--worker-cmd <cmd>]] [--json]
 
-# 3. Optional SystemOne / Jev pre-compression & decision gates (off by default)
+# 4. Optional SystemOne / Jev pre-compression & decision gates (off by default)
 loom decide <skeleton-doc|skeleton-diff|secret-status|secret-set|eval-audit|loop-health|route-role> [args...]
 
-# 4. Native repository metadata, link, docs-state, packaging, and digest validator
+# 5. Native repository metadata, link, docs-state, packaging, and digest validator
 loom validate [--root <path>] (--metadata|--links|--all) [--baseline <ref>] [--release <ver>]
 ```
 
 **Notes on `loom run` and `loom decide`:**
-- `loom run` inspects git + `.docs/`, resolves profile rules via `loom-profile`, enforces Light-profile path rules (failing closed on `.docs/spec/` or `.docs/ADR/`), persists state in `<git-common-dir>/loom/run.json`, pauses on round limits (`>= 5` FAILs), clarification needs, or 2 consecutive FAILs, and executes workers/gates/`loom-land` only when `--execute` is passed.
+- `loom run` inspects git + `.docs/`, resolves profile rules via `loom-profile`, enforces Light-profile path rules (failing closed on `.docs/spec/` or `.docs/ADR/`), persists state in `<git-common-dir>/loom/run.json`, pauses on round limits (`>= 5` FAILs), clarification needs, or 2 consecutive FAILs, and—with `--execute`—dispatches authoring roles via built-in cross-family runners (or `--worker-cmd`) on `--host auto|direct|orca|hc` while keeping evaluators strictly isolated and env-scrubbed.
 - `loom decide` is **disabled by default** (`LOOM_SYSTEMONE_ENABLED=0` / unset), returning `{ "status": "skipped", "reason": "systemone_disabled" }` with exit `0` so normal offline work is never blocked. To enable it, store an API token securely in macOS Keychain via `loom decide secret-set`, set `LOOM_SYSTEMONE_ENABLED=1` (or pass `--require` / `--require-decide` to fail closed on rejection or missing service).
 
 ### Standalone Helpers (`plugins/loom/bin/loom-*`)
@@ -252,7 +271,7 @@ loom/                                    # this repo = loom core + client bindin
 ├── .agents/                             # Codex catalog and Antigravity client skills
 │   ├── plugins/marketplace.json
 │   └── skills/                          # Antigravity thin skill adapters
-├── Cargo.toml / src/                    # native Rust CLI (`loom`: doctor, run, decide, validate, profile, verify-identity, resolve-helper, hook, land, launch-role, host-*, coord, review, eval-workspace)
+├── Cargo.toml / src/                    # native Rust CLI (`loom`: doctor, host, run, decide, validate, profile, verify-identity, resolve-helper, hook, land, launch-role, host-*, coord, review, eval-workspace)
 ├── plugins/loom/                        # shippable plugin & CLI helpers
 │   ├── .claude-plugin/plugin.json
 │   ├── .codex-plugin/plugin.json
@@ -319,7 +338,7 @@ Current milestone: M10
 - **M7 — Packaging Conformance & README Refresh**: Canonical MIT license, `[0.2.0]` changelog, CommonMark fence tracking, multi-client install guides, and platform documentation.
 - **M8 — Process Cost & Repository Noise**: Paired workflow benchmark harness (`scripts/workflow-benchmark.sh`), risk-tiered `light` / `standard` / `strict` workflow profiles (`plugins/loom/bin/loom-profile`), and single-commit squash landing ([ADR 0028](.docs/ADR/0028-landing-history-policy.md)).
 - **M9 — Client Compatibility & Native App Integration**: Full five-harness `v0.3.0` matrix across Claude Code CLI, Codex CLI, Antigravity CLI, Orca host, and Herdr (`hc`) host; host evaluator delegation to isolated cold POSIX workspaces ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)); cross-family evaluation invariant enforcement; and published `v0.3.0` release evidence.
-- **M10 — Ergonomics, Automation & Cross-Platform Conformance (in progress)**: Landed macOS reliability & daily-use upgrades (Codex identical-root hook shim, SemVer helper resolver, non-Loom hook scoping, default single-commit squash-on-land in `loom-land`, real `light` fast lane in `loom-profile`/`loom-eval-workspace`, deterministic `loom run` CLI + `loom decide` integration, and refreshed human/agent docs). Remaining M10 work includes built-in CLI worker adapters for `loom run`, additional stack gates, multi-harness benchmarks, and Linux conformance.
+- **M10 — Ergonomics, Automation & Cross-Platform Conformance (in progress)**: Landed macOS reliability & daily-use upgrades (full native Rust migration across all 16 subcommands and hooks, zero-Node `loom validate`, Codex identical-root hook shim, SemVer helper resolver, non-Loom hook scoping, default single-commit squash-on-land in `loom-land`, real `light` fast lane in `loom-profile`/`loom-eval-workspace`, `loom decide`, and full host-aware Orca/Herdr execution with built-in cross-family runners in `loom run` + `loom host`). Remaining M10 work includes additional stack gates, multi-harness benchmarks, and Linux conformance.
 
 ---
 

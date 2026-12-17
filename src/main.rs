@@ -14,8 +14,11 @@ fn usage() -> i32 {
     eprintln!(
         "       loom hook <git-identity-guard|role-governance-guard|precompact-write-ahead-backstop>"
     );
-    eprintln!("       loom host-hc <launch|status|wait|events|end> ...");
-    eprintln!("       loom host-orca <launch|status|wait|read|events|end> ...");
+    eprintln!("       loom host <detect|status> [--repo <path>] [--json]");
+    eprintln!("       loom host-hc <launch|status|wait|read|events|label|end> ...");
+    eprintln!(
+        "       loom host-orca <launch|status|wait|read|events|end|worktree-current|worktree-create|worktree-set|worktree-rm> ..."
+    );
     eprintln!("       loom decide <subcommand> [args...]");
     eprintln!(
         "       loom validate [--root PATH] (--metadata|--links|--all) [--baseline REF] [--release VERSION]"
@@ -42,6 +45,7 @@ fn main() {
         "eval-workspace" => loom::eval_workspace::main(rest),
         "launch-role" => loom::launch_role::main(rest),
         "hook" => loom::hooks::main(rest),
+        "host" => loom::host::main(rest),
         "host-hc" => loom::host_hc::main(rest),
         "host-orca" => loom::host_orca::main(rest),
         "decide" => loom::decide::main(rest),

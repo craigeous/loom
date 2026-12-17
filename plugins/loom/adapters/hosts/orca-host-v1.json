@@ -9,6 +9,17 @@
   "helperMustBeRegularFile": true,
   "helperMustBeExecutable": true,
   "helperDirectoryMustBeDirectChild": true,
-  "reachableVerbs": ["show", "wait", "read", "close"],
-  "launch": "unsupported"
+  "reachableVerbs": [
+    "create",
+    "show",
+    "wait",
+    "read",
+    "close",
+    "agent-launch",
+    "worktree-current",
+    "worktree-create",
+    "worktree-set",
+    "worktree-rm"
+  ],
+  "launch": "authoring-only"
 }

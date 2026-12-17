@@ -9,6 +9,6 @@
   "helperMustBeRegularFile": true,
   "helperMustBeExecutable": true,
   "helperDirectoryMustBeDirectChild": true,
-  "reachableVerbs": ["get", "wait", "events", "kill", "rm"],
-  "launch": "unsupported"
+  "reachableVerbs": ["run", "get", "wait", "read", "events", "label", "kill", "rm"],
+  "launch": "authoring-only"
 }
