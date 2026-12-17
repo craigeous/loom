@@ -1,5 +1,6 @@
 pub mod coord;
 pub mod doctor;
+pub mod eval_workspace;
 pub mod hooks;
 pub mod host_hc;
 pub mod host_orca;

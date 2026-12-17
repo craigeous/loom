@@ -9,6 +9,9 @@ fn usage() -> i32 {
     eprintln!("       loom coord <subcommand> [args...]");
     eprintln!("       loom land [options...]");
     eprintln!("       loom review <prepare|validate|assemble|status|clean> [args...]");
+    eprintln!(
+        "       loom eval-workspace <prepare|verify|gate-rerun|record|status|clean> [args...]"
+    );
     eprintln!("       loom launch-role <client> <role> [options...]");
     eprintln!(
         "       loom hook <git-identity-guard|role-governance-guard|precompact-write-ahead-backstop>"
@@ -57,6 +60,7 @@ fn main() {
         "coord" => loom::coord::main(rest),
         "land" => loom::land::main(rest),
         "review" => loom::review::main(rest),
+        "eval-workspace" => loom::eval_workspace::main(rest),
         "launch-role" => loom::launch_role::main(rest),
         "hook" => loom::hooks::main(rest),
         "host-hc" => loom::host_hc::main(rest),

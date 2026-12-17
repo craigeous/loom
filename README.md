@@ -25,7 +25,7 @@ A thin orchestrator (or the deterministic `loom run` CLI) selects the workflow p
 ### Prerequisites & Supported Platforms
 
 - **OS:** macOS 14+ on Apple silicon (`arm64`) for `v0.2.0` and `v0.3.0`. Ubuntu 22.04/24.04 x86-64 moves to `v0.4.0` (M10); macOS Intel, Native Windows, PowerShell, Git Bash/MSYS2, Cygwin, and WSL are unsupported.
-- **Runtime tools:** Native Rust binary ([`Cargo.toml`](Cargo.toml)) for `loom` (`doctor`, `run`, `profile`, `verify-identity`, `resolve-helper`, `hook`, `land`, `launch-role`, `host-hc`, `host-orca`); **Bash 3.2+**, **Git 2.34+**, and **jq 1.6+** for remaining shell helpers; **Node.js 22+** for repository validation (`scripts/validate-repository.mjs`).
+- **Runtime tools:** Native Rust binary ([`Cargo.toml`](Cargo.toml)) for `loom` (`doctor`, `run`, `profile`, `verify-identity`, `resolve-helper`, `hook`, `land`, `launch-role`, `host-hc`, `host-orca`, `coord`, `review`, `eval-workspace`); **Bash 3.2+**, **Git 2.34+**, and **jq 1.6+** for thin wrapper shims and remaining `loom-decide` helper; **Node.js 22+** for repository validation (`scripts/validate-repository.mjs`).
 - **Clients & hosts:** Claude Code `>= 2.1.216`, Codex CLI `>= 0.144.6`, Antigravity CLI `>= 1.4.12`, plus hosts Orca `>= 1.4.250` and Herdr (`hc`) `>= 0.1.16` ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)). Newer client versions require release evidence per [spec 10](.docs/spec/10-packaging.md).
 - **Plugin dependencies:** none (zero external plugin dependencies).
 
@@ -249,7 +249,7 @@ loom/                                    # this repo = loom core + client bindin
 ├── .agents/                             # Codex catalog and Antigravity client skills
 │   ├── plugins/marketplace.json
 │   └── skills/                          # Antigravity thin skill adapters
-├── Cargo.toml / src/                    # native Rust CLI (`loom`: doctor, run, profile, verify-identity, resolve-helper, hooks, land, launch-role, host-*)
+├── Cargo.toml / src/                    # native Rust CLI (`loom`: doctor, run, profile, verify-identity, resolve-helper, hooks, land, launch-role, host-*, coord, review, eval-workspace)
 ├── plugins/loom/                        # shippable plugin & CLI helpers
 │   ├── .claude-plugin/plugin.json
 │   ├── .codex-plugin/plugin.json
@@ -263,10 +263,10 @@ loom/                                    # this repo = loom core + client bindin
 │   │   ├── loom-doctor                  # shim -> Rust `loom doctor`
 │   │   ├── loom-profile                 # shim -> Rust `loom profile`
 │   │   ├── loom-decide                  # optional SystemOne / Jev state skeletons & gates
-│   │   ├── loom-coord                   # multi-session git-CAS lock & claim coordination
+│   │   ├── loom-coord                   # shim -> Rust `loom coord`
 │   │   ├── loom-land                    # shim -> Rust `loom land`
-│   │   ├── loom-review                  # local 3-finder review protocol runner
-│   │   ├── loom-eval-workspace          # sanitized evaluation workspace & gate-rerun helper
+│   │   ├── loom-review                  # shim -> Rust `loom review`
+│   │   ├── loom-eval-workspace          # shim -> Rust `loom eval-workspace`
 │   │   ├── loom-launch-role             # shim -> Rust `loom launch-role`
 │   │   ├── loom-resolve-helper          # shim -> Rust `loom resolve-helper`
 │   │   ├── loom-verify-identity         # shim -> Rust `loom verify-identity`
@@ -334,7 +334,7 @@ For fast local validation while editing docs or metadata:
 node scripts/validate-repository.mjs --root /absolute/path/to/loom --all
 ```
 
-The check pins `shfmt` 3.13.1, `ShellCheck` 0.11.0, `Bats` 1.13.0, `Node` 22.17.0, Claude Code 2.1.216, `Ajv` 8.17.1, `YAML` 2.8.0, `markdown-it` 14.1.0, and `github-slugger` 2.0.0. Bootstrap prerequisites are `curl` and `tar`; production requires the native Rust `loom` binary plus Bash 3.2+, Git 2.34+, and jq 1.6+ for remaining shell helpers (and Node.js 22+ for repository validation). The exact supported client floors are Claude Code 2.1.216 and Codex CLI 0.144.6. In `v0.3.0`, Antigravity CLI 1.4.12, Orca host 1.4.250, and Herdr (`hc`) host 0.1.16 are additionally admitted on macOS 14+ Apple silicon ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)). 1024 Bats tests (a snapshot count, not a permanent guarantee) verify end-to-end coordination, evaluation workspaces, review finders, identity/role guards, landing, profiles, `loom run`, and role routing.
+The check pins `shfmt` 3.13.1, `ShellCheck` 0.11.0, `Bats` 1.13.0, `Node` 22.17.0, Claude Code 2.1.216, `Ajv` 8.17.1, `YAML` 2.8.0, `markdown-it` 14.1.0, and `github-slugger` 2.0.0. Bootstrap prerequisites are `curl` and `tar`; production requires the native Rust `loom` binary plus Bash 3.2+, Git 2.34+, and jq 1.6+ for thin shims and `loom-decide` (and Node.js 22+ for repository validation). The exact supported client floors are Claude Code 2.1.216 and Codex CLI 0.144.6. In `v0.3.0`, Antigravity CLI 1.4.12, Orca host 1.4.250, and Herdr (`hc`) host 0.1.16 are additionally admitted on macOS 14+ Apple silicon ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)). 1024 Bats tests (a snapshot count, not a permanent guarantee) verify end-to-end coordination, evaluation workspaces, review finders, identity/role guards, landing, profiles, `loom run`, and role routing.
 
 The `v0.2.0` and `v0.3.0` host baseline is macOS 14+ on Apple silicon (`arm64`) only; Ubuntu 22.04/24.04 x86-64 moves to `v0.4.0` (M10), and Native Windows, PowerShell, Git Bash/MSYS2, Cygwin, and WSL are unsupported. Bash 5.x is release evidence (`bashRuns.bash5` in the release record). Live conformance records are checked in at `.docs/evaluations/release-evidence/v0.2.0.json` and `.docs/evaluations/release-evidence/v0.3.0.json`. A (platform, harness) pair is supported only with its complete release record ([spec 10](.docs/spec/10-packaging.md)).
 
