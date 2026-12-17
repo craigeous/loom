@@ -277,6 +277,261 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(sha256_bytes(&bytes))
 }
 
+pub fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = if chunk.len() > 1 {
+            chunk[1] as usize
+        } else {
+            0
+        };
+        let b2 = if chunk.len() > 2 {
+            chunk[2] as usize
+        } else {
+            0
+        };
+        out.push(TABLE[b0 >> 2] as char);
+        out.push(TABLE[((b0 & 0x03) << 4) | (b1 >> 4)] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((b1 & 0x0f) << 2) | (b2 >> 6)] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[b2 & 0x3f] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.is_empty() {
+        return Some(Vec::new());
+    }
+    if !clean.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    let total_chunks = clean.len() / 4;
+    let (chunks, _) = clean.as_chunks::<4>();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let is_last = idx + 1 == total_chunks;
+        let c0 = val(chunk[0])?;
+        let c1 = val(chunk[1])?;
+        if chunk[2] == b'=' {
+            if !is_last || chunk[3] != b'=' {
+                return None;
+            }
+            out.push((c0 << 2) | (c1 >> 4));
+        } else {
+            let c2 = val(chunk[2])?;
+            if chunk[3] == b'=' {
+                if !is_last {
+                    return None;
+                }
+                out.push((c0 << 2) | (c1 >> 4));
+                out.push((c1 << 4) | (c2 >> 2));
+            } else {
+                let c3 = val(chunk[3])?;
+                out.push((c0 << 2) | (c1 >> 4));
+                out.push((c1 << 4) | (c2 >> 2));
+                out.push((c2 << 6) | c3);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Compact canonical JSON matching `jq -S -c` (keys sorted recursively via `BTreeMap`).
+pub fn canonical_json_compact(val: &serde_json::Value) -> Result<String, String> {
+    serde_json::to_string(val).map_err(|e| format!("json serialize: {e}"))
+}
+
+/// SHA-256 of compact canonical JSON followed by `\n` (matching `jq -S -c ... | sha256`).
+pub fn canonical_json_sha256(val: &serde_json::Value) -> Result<String, String> {
+    let mut s = canonical_json_compact(val)?;
+    s.push('\n');
+    Ok(sha256_bytes(s.as_bytes()))
+}
+
+unsafe extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+    fn setpgid(pid: i32, pgid: i32) -> i32;
+}
+
+pub fn kill_pid(pid: i32, sig: i32) -> i32 {
+    unsafe { kill(pid, sig) }
+}
+
+pub fn setpgid_self() -> std::io::Result<()> {
+    let rc = unsafe { setpgid(0, 0) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Reject any JSON document containing duplicate object keys at any nesting depth.
+pub fn has_duplicate_json_keys(text: &str) -> Result<(), String> {
+    use std::collections::HashSet;
+
+    struct Scanner<'a> {
+        bytes: &'a [u8],
+        text: &'a str,
+        i: usize,
+    }
+
+    impl<'a> Scanner<'a> {
+        fn ws(&mut self) {
+            while self.i < self.bytes.len()
+                && matches!(self.bytes[self.i], b' ' | b'\t' | b'\n' | b'\r')
+            {
+                self.i += 1;
+            }
+        }
+
+        fn parse_string(&mut self) -> Result<String, String> {
+            let start = self.i;
+            if self.i >= self.bytes.len() || self.bytes[self.i] != b'"' {
+                return Err("expected string".to_string());
+            }
+            self.i += 1;
+            while self.i < self.bytes.len() {
+                let b = self.bytes[self.i];
+                if b == b'"' {
+                    self.i += 1;
+                    return serde_json::from_str::<String>(&self.text[start..self.i])
+                        .map_err(|e| format!("invalid json string: {e}"));
+                }
+                if b == b'\\' {
+                    self.i += 1;
+                    if self.i >= self.bytes.len() {
+                        return Err("unterminated escape".to_string());
+                    }
+                }
+                self.i += 1;
+            }
+            Err("unterminated string".to_string())
+        }
+
+        fn parse_value(&mut self) -> Result<(), String> {
+            self.ws();
+            if self.i >= self.bytes.len() {
+                return Err("unexpected eof".to_string());
+            }
+            match self.bytes[self.i] {
+                b'{' => {
+                    self.i += 1;
+                    let mut seen = HashSet::new();
+                    self.ws();
+                    if self.i < self.bytes.len() && self.bytes[self.i] == b'}' {
+                        self.i += 1;
+                        return Ok(());
+                    }
+                    loop {
+                        self.ws();
+                        let k = self.parse_string()?;
+                        if !seen.insert(k.clone()) {
+                            return Err(format!("duplicate key: {k}"));
+                        }
+                        self.ws();
+                        if self.i >= self.bytes.len() || self.bytes[self.i] != b':' {
+                            return Err("expected ':'".to_string());
+                        }
+                        self.i += 1;
+                        self.parse_value()?;
+                        self.ws();
+                        if self.i >= self.bytes.len() {
+                            return Err("expected ',' or '}'".to_string());
+                        }
+                        match self.bytes[self.i] {
+                            b'}' => {
+                                self.i += 1;
+                                return Ok(());
+                            }
+                            b',' => self.i += 1,
+                            _ => return Err("expected ',' or '}'".to_string()),
+                        }
+                    }
+                }
+                b'[' => {
+                    self.i += 1;
+                    self.ws();
+                    if self.i < self.bytes.len() && self.bytes[self.i] == b']' {
+                        self.i += 1;
+                        return Ok(());
+                    }
+                    loop {
+                        self.parse_value()?;
+                        self.ws();
+                        if self.i >= self.bytes.len() {
+                            return Err("expected ',' or ']'".to_string());
+                        }
+                        match self.bytes[self.i] {
+                            b']' => {
+                                self.i += 1;
+                                return Ok(());
+                            }
+                            b',' => self.i += 1,
+                            _ => return Err("expected ',' or ']'".to_string()),
+                        }
+                    }
+                }
+                b'"' => {
+                    let _ = self.parse_string()?;
+                    Ok(())
+                }
+                _ => {
+                    let start = self.i;
+                    while self.i < self.bytes.len()
+                        && !matches!(
+                            self.bytes[self.i],
+                            b',' | b']' | b'}' | b' ' | b'\t' | b'\n' | b'\r'
+                        )
+                    {
+                        self.i += 1;
+                    }
+                    if self.i == start {
+                        return Err("invalid primitive".to_string());
+                    }
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    let mut scanner = Scanner {
+        bytes: text.as_bytes(),
+        text,
+        i: 0,
+    };
+    scanner.parse_value()?;
+    scanner.ws();
+    if scanner.i != text.len() {
+        return Err("trailing tokens after json value".to_string());
+    }
+    serde_json::from_str::<serde_json::Value>(text)
+        .map(|_| ())
+        .map_err(|e| format!("invalid json: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,5 +546,33 @@ mod tests {
             sha256_bytes(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn base64_roundtrip_and_reject_invalid() {
+        for sample in [
+            b"".as_slice(),
+            b"f",
+            b"fo",
+            b"foo",
+            b"slice:a/b..c",
+            b"\x00\xff\x7f",
+        ] {
+            let enc = base64_encode(sample);
+            let dec = base64_decode(&enc).expect("valid decode");
+            assert_eq!(dec, sample);
+        }
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+        assert!(base64_decode("!!!").is_none());
+        assert!(base64_decode("YQ").is_none());
+        assert!(base64_decode("Y=Q=").is_none());
+    }
+
+    #[test]
+    fn duplicate_json_key_detector_catches_top_and_nested() {
+        assert!(has_duplicate_json_keys(r#"{"a":1,"b":[{"c":2},{"c":3}]}"#).is_ok());
+        assert!(has_duplicate_json_keys(r#"{"a":1,"a":2}"#).is_err());
+        assert!(has_duplicate_json_keys(r#"{"a":[{"b":1,"b":2}]}"#).is_err());
+        assert!(has_duplicate_json_keys(r#"{"\u0061":1,"a":2}"#).is_err());
     }
 }

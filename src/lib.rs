@@ -1,3 +1,4 @@
+pub mod coord;
 pub mod doctor;
 pub mod hooks;
 pub mod host_hc;
