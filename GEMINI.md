@@ -1,6 +1,6 @@
 # GEMINI.md — loom (Antigravity Adapter)
 
-<!-- loom:project-instructions begin schema=loom-project-instructions/v1 sha256=fdd622f404c88ed901f8c76fd2c664a529fbfd9153f8514c5c6e02eb35e289bd -->
+<!-- loom:project-instructions begin schema=loom-project-instructions/v1 sha256=4d229a7ac83968d84239c92c47ed91c8056f7bc9b3e5e1e70b3a5624bc002060 -->
 ## Loom project instructions
 
 - Read `.docs/spec/README.md`, `.docs/status/handoff.md`, progress, then roadmap.
@@ -14,8 +14,9 @@
   pair is supported only in a release whose compatibility matrix lists it with
   complete conformance evidence; there is no private or partial support tier. Evidence
   from one platform or harness is not conformance for another.
-- Run `scripts/check`; shell runtime floors are Bash 3.2+, Git 2.34+, and jq 1.6+
-  (Node.js 22+ for `loom run` and repository validation).
+- Run `scripts/check`; native Rust `loom` owns runtime commands, hooks, and repository
+  validation (`loom validate` / `scripts/validate-repository`), with thin Bash 3.2+
+  shims (`Git 2.34+`, `jq 1.6+`).
 - Antigravity workflows use `.agents/skills/loom-<name>/SKILL.md` routing to
   `plugins/loom/skills/loom-<name>/SKILL.md`; see specs 03, 04, 07, 08, and 10.
 <!-- loom:project-instructions end -->
@@ -48,5 +49,5 @@ For cross-family evaluation, pass `auto <evaluator-role> --routing-file <abs-pat
 ### 3. Workflows, Profiles & CLI
 
 - **Workflows & Profiles:** `.agents/skills/loom-*` thin adapters (`<= 20` lines) route to `plugins/loom/skills/loom-*/SKILL.md`. Choose `light` (skips plan-eval and 3-finder review on non-spec/non-ADR changes), `standard` (default), or `strict` (adds advisory pauses). Slices squash-land cleanly by default via `loom-land`.
-- **CLI & Hooks:** `<repo-root>/plugins/loom/bin/loom` dispatches `doctor`, `run` (`.git/loom/run.json` state machine), and `decide` (optional SystemOne/Jev gate, off by default). `scripts/validate-repository.mjs --all` checks thin adapters, schemas, links, and instruction digests; git/PreToolUse hooks enforce author-neutral commits and role bounds.
+- **CLI & Hooks:** `<repo-root>/plugins/loom/bin/loom` dispatches `doctor`, `run` (`.git/loom/run.json` state machine), `decide` (optional SystemOne/Jev gate, off by default), and `validate` (`scripts/validate-repository --all`, checking thin adapters, schemas, links, docs state, and instruction digests without Node.js); git/PreToolUse hooks enforce author-neutral commits and role bounds.
 - **Gates:** Verified gates ship in `plugins/loom/skills/loom-playbook/gates/` (`rust.md`, `shell.md`). Iterate on touched shell files with `shfmt`, `shellcheck`, `bash -n`, and `TMPDIR=/private/tmp bats ... </dev/null`; run `TMPDIR=/private/tmp LOOM_BATS_JOBS=4 scripts/check </dev/null` on candidates.

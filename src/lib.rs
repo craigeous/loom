@@ -12,4 +12,5 @@ pub mod resolve_helper;
 pub mod review;
 pub mod run;
 pub mod util;
+pub mod validate;
 pub mod verify_identity;

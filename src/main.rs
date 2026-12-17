@@ -17,6 +17,9 @@ fn usage() -> i32 {
     eprintln!("       loom host-hc <launch|status|wait|events|end> ...");
     eprintln!("       loom host-orca <launch|status|wait|read|events|end> ...");
     eprintln!("       loom decide <subcommand> [args...]");
+    eprintln!(
+        "       loom validate [--root PATH] (--metadata|--links|--all) [--baseline REF] [--release VERSION]"
+    );
     2
 }
 
@@ -42,6 +45,7 @@ fn main() {
         "host-hc" => loom::host_hc::main(rest),
         "host-orca" => loom::host_orca::main(rest),
         "decide" => loom::decide::main(rest),
+        "validate" => loom::validate::main(rest),
         _ => usage(),
     };
     std::process::exit(code);

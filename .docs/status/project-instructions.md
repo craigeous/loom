@@ -31,14 +31,16 @@ Schema: loom-project-instructions/v1
 
 - Run `scripts/check` from any working directory; it performs the pinned metadata,
   format, lint, syntax, Bash runtime, link, and client-validation stages.
-- Shipped shell scripts require Bash 3.2+, Git 2.34+, and jq 1.6+; `loom run` and
-  repository validation require Node.js 22+.
+- The native Rust `loom` CLI owns all runtime commands, hooks, and repository validation
+  (`loom validate` / `scripts/validate-repository`), with thin Bash 3.2+ shims
+  (`Git 2.34+`, `jq 1.6+`) and the optional pinned `scripts/check` toolchain.
 
 ## Repository map
 
 - [`README.md`](../../README.md) — human installation, workflow profile, and CLI guide.
 - [`plugins/loom/`](../../plugins/loom/) — distribution manifests, adapters,
-  commands, roles, hooks, `bin/loom` (`doctor`, `run`, `decide`) & helpers, and playbook.
+  commands, roles, hooks, `bin/loom` (`doctor`, `run`, `decide`, `validate`, and all
+  helpers), and playbook.
 - [Specs](../spec/README.md) and [ADRs](../ADR/README.md) — intended design and
   immutable decision history.
 - [Slice plans](../slice-plans/README.md) and [evaluations](../evaluations/README.md)
