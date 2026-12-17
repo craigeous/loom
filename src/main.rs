@@ -8,6 +8,7 @@ fn usage() -> i32 {
     eprintln!("       loom resolve-helper <claude|codex|antigravity> ...");
     eprintln!("       loom coord <subcommand> [args...]");
     eprintln!("       loom land [options...]");
+    eprintln!("       loom review <prepare|validate|assemble|status|clean> [args...]");
     eprintln!("       loom launch-role <client> <role> [options...]");
     eprintln!(
         "       loom hook <git-identity-guard|role-governance-guard|precompact-write-ahead-backstop>"
@@ -55,6 +56,7 @@ fn main() {
         "resolve-helper" => loom::resolve_helper::main(rest),
         "coord" => loom::coord::main(rest),
         "land" => loom::land::main(rest),
+        "review" => loom::review::main(rest),
         "launch-role" => loom::launch_role::main(rest),
         "hook" => loom::hooks::main(rest),
         "host-hc" => loom::host_hc::main(rest),
