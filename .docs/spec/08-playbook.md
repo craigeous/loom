@@ -11,8 +11,11 @@ ADRs [0003](../ADR/0003-cold-handoffs-commit-per-handoff.md),
 [0019](../ADR/0019-supported-runtime-and-release-contract.md),
 [0020](../ADR/0020-remote-publication-is-the-landing-authority.md),
 [0021](../ADR/0021-loom-owned-local-review-protocol.md),
-[0022](../ADR/0022-controlled-input-independent-evaluation.md), and
-[0031](../ADR/0031-herdr-as-an-hc-driven-client.md).
+[0022](../ADR/0022-controlled-input-independent-evaluation.md),
+[0028](../ADR/0028-landing-history-policy.md),
+[0031](../ADR/0031-herdr-as-an-hc-driven-client.md),
+[0034](../ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md), and
+[0035](../ADR/0035-native-rust-cli-and-tiered-workflow-profiles.md).
 
 ## Portable core
 
@@ -102,12 +105,14 @@ definitions include pinned/reproducible tools, environment, and offline dependen
 preparation required for evaluator reruns. `UNVERIFIED` gates cannot authorize
 `Implemented`.
 
-## Bash and helper contracts
+## Native Rust CLI and Bash shim contracts
 
-All shipped executables use `#!/usr/bin/env bash`, support Bash 3.2+, and avoid newer
-features until the runtime floor changes through planning. Production helpers require
-Git 2.34+ and jq 1.6+; JSON parsing/emission has no regex fallback. Bats, ShellCheck,
-shfmt, and schema/link validators are pinned build/test dependencies.
+Core Loom executables (`loom` subcommands, hooks, and helpers) migrate into the native
+Rust `loom` binary (`Cargo.toml` / `src/`) behind thin `#!/usr/bin/env bash` Bash 3.2+
+shims in `plugins/loom/bin/` and `plugins/loom/hooks/`. Production helpers require Git
+2.34+ (plus jq 1.6+ for remaining unmigrated shell helpers); JSON parsing and emission
+use `serde_json` / `jq` with no regex fallback. Cargo/Rust, Bats, ShellCheck, shfmt,
+and schema/link validators are pinned build/test dependencies.
 
 Shared helpers include coordination, review, evaluation export/evidence collection,
 gate execution, verdict recording, landing/publication, and doctor. Their CLI/schema
@@ -237,8 +242,8 @@ remote landing configuration, and optional OS egress-sandbox status.
 ## Evolution boundary
 
 Playbook changes are planned, independently evaluated, and released atomically with
-both adapters. Workflow-profile selection and target-branch history shape are not
-defined here; they remain evidence-dependent future decisions.
+both adapters. Workflow-profile selection (`light` / `standard` / `strict`) and default
+single-commit squash landing are governed by ADRs 0028 and 0035.
 ### Private dogfood hook and helper evidence
 
 Both client fixtures carry the same normalized event input, including required

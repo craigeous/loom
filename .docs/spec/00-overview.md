@@ -7,8 +7,10 @@ Status: Approved
 ADRs [0001](../ADR/0001-plugin-architecture-and-orchestrator.md) through
 [0017](../ADR/0017-infrastructure-blocked-escalation.md), as superseded or extended
 by accepted ADRs [0018](../ADR/0018-shared-core-and-client-adapters.md) through
-[0022](../ADR/0022-controlled-input-independent-evaluation.md), and
-[0028](../ADR/0028-landing-history-policy.md).
+[0022](../ADR/0022-controlled-input-independent-evaluation.md),
+[0028](../ADR/0028-landing-history-policy.md),
+[0034](../ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md), and
+[0035](../ADR/0035-native-rust-cli-and-tiered-workflow-profiles.md).
 
 ## What Loom is
 
@@ -78,9 +80,10 @@ cannot delegate, cannot edit product code, and cannot decide PASS/FAIL.
   or proof that two model invocations reason independently.
 - Cross-clone claim exclusion without a configured remote-claim or provider-queue
   adapter. Remote publication CAS prevents overwrite, not duplicated work.
-- A frozen workflow-profile policy or target-branch squash/granular-history choice
-  before benchmark evidence exists. This permits a provisional default to test (ADR
-  0028) while prohibiting a frozen choice before benchmark evidence exists.
+- Bypassing the mechanical gate, independent cold cross-family code evaluation +
+  gate rerun, author-neutral commits, or verified remote landing under any workflow
+  profile (ADRs 0028 and 0035 freeze `light`/`standard`/`strict` profiles and default
+  squash landing while forbidding `.docs/spec/` and `.docs/ADR/` edits under `light`).
 - Replacing owner judgment over intent, scope, claimed approval gates, or escalation.
 
 ## Glossary

@@ -11,9 +11,12 @@ ADRs [0006](../ADR/0006-distribution-self-marketplace.md),
 [0020](../ADR/0020-remote-publication-is-the-landing-authority.md),
 [0021](../ADR/0021-loom-owned-local-review-protocol.md),
 [0022](../ADR/0022-controlled-input-independent-evaluation.md),
+[0028](../ADR/0028-landing-history-policy.md),
 [0031](../ADR/0031-herdr-as-an-hc-driven-client.md),
-[0032](../ADR/0032-release-client-mapping-and-retirement-of-dogfood-tier.md), and
-[0033](../ADR/0033-narrow-v0.3-scope-and-retire-macos-checkpoint-tooling.md), informed by the
+[0032](../ADR/0032-release-client-mapping-and-retirement-of-dogfood-tier.md),
+[0033](../ADR/0033-narrow-v0.3-scope-and-retire-macos-checkpoint-tooling.md),
+[0034](../ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md), and
+[0035](../ADR/0035-native-rust-cli-and-tiered-workflow-profiles.md), informed by the
 [approved dual-platform research](../research/2026-07-21-dual-platform-plugin-architecture.md).
 
 ## One distribution, two catalogs
@@ -44,9 +47,10 @@ loom/
 │   │   └── loom-playbook/
 │   ├── roles/                               # canonical five role contracts
 │   ├── reviewers/                           # three auxiliary finder prompts/schemas
-│   ├── hooks/                               # shared policy + client wire adapters
-│   ├── bin/                                 # Bash client-neutral helpers
+│   ├── hooks/                               # thin Bash 3.2+ shims & hook manifest (wire adapters in Rust loom)
+│   ├── bin/                                 # thin Bash 3.2+ shims to native Rust loom + remaining helpers
 │   └── schemas/                             # protocol/manifest/output schemas
+├── Cargo.toml / src/                        # native Rust CLI (`loom`, installed to ~/.local/bin/loom)
 ├── .docs/                                   # Loom's own development memory; not shipped
 ├── AGENTS.md                                # Loom's Codex instruction adapter
 ├── CLAUDE.md                                # Loom's Claude instruction adapter
@@ -104,12 +108,14 @@ publication evidence. Destructive cleanup requires exact validated targets.
 
 ## Supported runtime and platforms
 
-The v0.2 support matrix is:
+The v0.3.0 support matrix (ADR 0034, ADR 0035) is:
 
 - macOS 14+ on Apple silicon (arm64), where the selected harness itself is supported;
-- Bash 3.2+, Git 2.34+, jq 1.6+; and
-- one supported client at or above the exact tested floor: Claude Code 2.1.216 or
-  Codex CLI 0.144.6.
+- Native Rust `loom` binary (`cargo install --path . --root ~/.local --force`) invoked
+  via thin Bash 3.2+ shims, Git 2.34+, and jq 1.6+ (for remaining unmigrated shell
+  helpers); and
+- supported clients/hosts at or above their tested floors: Claude Code 2.1.216, Codex
+  CLI 0.144.6, Antigravity CLI 1.4.12, Orca host 1.4.250, and Herdr (`hc`) host 0.1.16.
 
 Bash obligation: CI runs one macOS 14 arm64 lane on `/bin/bash` 3.2.57, the floor; Bash 5.x
 is required as recorded evidence (`bashRuns.bash5`). Native Windows, PowerShell, Git
@@ -312,5 +318,5 @@ content, environment dumps; home becomes `~`). `MANIFEST.sha256` is `find logs -
 sort | xargs shasum -a 256`. Each run's `logSha256` equals its manifest line; `ownerAck.evidenceSet`
 equals `shasum -a 256 MANIFEST.sha256`.
 
-Workflow-profile policy and target-branch history shape are deliberately not release
-contracts here. They require benchmark evidence and a later accepted decision.
+Workflow-profile policy (`light` / `standard` / `strict`) and default single-commit squash
+landing are governed by ADRs 0028 and 0035.

@@ -33,8 +33,11 @@ The current amendment derives principally from accepted ADRs
 [0018](../ADR/0018-shared-core-and-client-adapters.md),
 [0019](../ADR/0019-supported-runtime-and-release-contract.md),
 [0020](../ADR/0020-remote-publication-is-the-landing-authority.md),
-[0021](../ADR/0021-loom-owned-local-review-protocol.md), and
-[0022](../ADR/0022-controlled-input-independent-evaluation.md). Where their
+[0021](../ADR/0021-loom-owned-local-review-protocol.md),
+[0022](../ADR/0022-controlled-input-independent-evaluation.md),
+[0028](../ADR/0028-landing-history-policy.md),
+[0034](../ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md), and
+[0035](../ADR/0035-native-rust-cli-and-tiered-workflow-profiles.md). Where their
 decisions conflict with earlier approved text, the later accepted ADR controls.
 Accepted ADR [0024](../ADR/0024-macos-first-dual-client-dogfood-bootstrap-amendment.md)
 also authorizes one private Apple-silicon dual-client dogfood checkpoint before M1.
@@ -62,11 +65,15 @@ That checkpoint does not change ADR 0019's full v0.2 release matrix or M0–M7 g
   the ADR record.
 - `Landed` is established only by verified publication to the configured remote
   target. Local `main` is a disposable mirror, never landing authority.
-- Shipped executables target Bash 3.2+, require Git 2.34+ and jq 1.6+, and support
-  the host/client matrix in spec 10. All product surfaces release atomically under
-  SemVer.
-- Workflow profiles and target-branch history shape remain outside frozen design
-  until the improvement program's benchmark supplies evidence.
+- Core executables migrate into the native Rust `loom` binary (`Cargo.toml` / `src/`,
+  installed to `~/.local/bin/loom`) invoked via thin Bash 3.2+ shims in
+  `plugins/loom/bin/` and `plugins/loom/hooks/`, with Git 2.34+ (and jq 1.6+ for
+  remaining unmigrated shell helpers), supporting the host/client matrix in spec 10
+  under SemVer.
+- Workflow profiles (`light` / `standard` / `strict`) and default single-commit squash
+  landing (`--history squash`; `--history granular` opt-in) are governed by ADRs 0028
+  and 0035, keeping gate, cross-family cold code evaluation + gate rerun, author-neutral
+  identity, and verified remote landing mandatory.
 - “Dogfood-ready” is a private Darwin `arm64` behavior result, not public support,
   release conformance, a tag, or permission to skip Ubuntu/macOS-Intel release proof.
 
