@@ -54,8 +54,8 @@ make_root() {
     cp "$LAUNCH" "$ROOT/bin/loom-launch-role"
     chmod +x "$ROOT/bin/loom-launch-role"
     cp "$REPO_ROOT/plugins/loom/adapters/compatibility/v0.2.0.json" "$ROOT/adapters/compatibility/v0.2.0.json"
-    # Kept on purpose: a present-but-foreign matrix must still be refused (B2).
     cp "$REPO_ROOT/plugins/loom/adapters/compatibility/v0.3.0.json" "$ROOT/adapters/compatibility/v0.3.0.json"
+    cp "$REPO_ROOT/plugins/loom/adapters/compatibility/v0.4.0.json" "$ROOT/adapters/compatibility/v0.4.0.json"
     cp "$REPO_ROOT/plugins/loom/schemas/loom-role-launch-v1.schema.json" "$ROOT/schemas/loom-role-launch-v1.schema.json"
     local role
     for role in researcher planner plan-evaluator developer code-evaluator; do
@@ -418,7 +418,7 @@ launch_env() {
 @test "codex: missing compatibility matrix fails closed" {
     make_root
     make_stub
-    rm "$ROOT/adapters/compatibility/v0.3.0.json"
+    rm "$ROOT/adapters/compatibility/v0.4.0.json"
     run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" codex researcher
     [ "$status" -eq 2 ]
     [[ "$output" == *"compatibility matrix is missing"* ]]
@@ -427,8 +427,8 @@ launch_env() {
 @test "codex: wrong matrix schema identity fails closed" {
     make_root
     make_stub
-    tmp="$ROOT/adapters/compatibility/v0.3.0.json.tmp"
-    jq '.schema = "bogus"' "$ROOT/adapters/compatibility/v0.3.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.3.0.json"
+    tmp="$ROOT/adapters/compatibility/v0.4.0.json.tmp"
+    jq '.schema = "bogus"' "$ROOT/adapters/compatibility/v0.4.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.4.0.json"
     run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" codex researcher
     [ "$status" -eq 2 ]
     [[ "$output" == *"schema mismatch"* ]]
@@ -437,8 +437,8 @@ launch_env() {
 @test "codex: wrong matrix version fails closed" {
     make_root
     make_stub
-    tmp="$ROOT/adapters/compatibility/v0.3.0.json.tmp"
-    jq '.version = "9.9.9"' "$ROOT/adapters/compatibility/v0.3.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.3.0.json"
+    tmp="$ROOT/adapters/compatibility/v0.4.0.json.tmp"
+    jq '.version = "9.9.9"' "$ROOT/adapters/compatibility/v0.4.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.4.0.json"
     run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" codex researcher
     [ "$status" -eq 2 ]
     [[ "$output" == *"version mismatch"* ]]
@@ -447,8 +447,8 @@ launch_env() {
 @test "codex: a role absent from every profile's consumers fails closed (role/profile drift)" {
     make_root
     make_stub
-    tmp="$ROOT/adapters/compatibility/v0.3.0.json.tmp"
-    jq '(.profiles[] | select(.profile=="Economy") | .consumers) = []' "$ROOT/adapters/compatibility/v0.3.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.3.0.json"
+    tmp="$ROOT/adapters/compatibility/v0.4.0.json.tmp"
+    jq '(.profiles[] | select(.profile=="Economy") | .consumers) = []' "$ROOT/adapters/compatibility/v0.4.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.4.0.json"
     run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" codex researcher
     [ "$status" -eq 2 ]
     [[ "$output" == *"no profile mapped for role"* ]]
@@ -457,8 +457,8 @@ launch_env() {
 @test "codex: a missing model for the resolved profile fails closed (unavailable model)" {
     make_root
     make_stub
-    tmp="$ROOT/adapters/compatibility/v0.3.0.json.tmp"
-    jq '(.profiles[] | select(.profile=="Economy") | .codex) |= del(.model)' "$ROOT/adapters/compatibility/v0.3.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.3.0.json"
+    tmp="$ROOT/adapters/compatibility/v0.4.0.json.tmp"
+    jq '(.profiles[] | select(.profile=="Economy") | .codex) |= del(.model)' "$ROOT/adapters/compatibility/v0.4.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.4.0.json"
     run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" codex researcher
     [ "$status" -eq 2 ]
     [[ "$output" == *"no Codex model mapped"* ]]
@@ -467,8 +467,8 @@ launch_env() {
 @test "codex: a missing effort for the resolved profile fails closed (unavailable effort)" {
     make_root
     make_stub
-    tmp="$ROOT/adapters/compatibility/v0.3.0.json.tmp"
-    jq '(.profiles[] | select(.profile=="Economy") | .codex) |= del(.effort)' "$ROOT/adapters/compatibility/v0.3.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.3.0.json"
+    tmp="$ROOT/adapters/compatibility/v0.4.0.json.tmp"
+    jq '(.profiles[] | select(.profile=="Economy") | .codex) |= del(.effort)' "$ROOT/adapters/compatibility/v0.4.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.4.0.json"
     run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" codex researcher
     [ "$status" -eq 2 ]
     [[ "$output" == *"no Codex effort mapped"* ]]
@@ -477,8 +477,8 @@ launch_env() {
 @test "codex: a substituted model for the resolved profile is used verbatim and validated only by enumeration in the schema" {
     make_root
     make_stub
-    tmp="$ROOT/adapters/compatibility/v0.3.0.json.tmp"
-    jq '(.profiles[] | select(.profile=="Economy") | .codex.model) = "renamed-model"' "$ROOT/adapters/compatibility/v0.3.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.3.0.json"
+    tmp="$ROOT/adapters/compatibility/v0.4.0.json.tmp"
+    jq '(.profiles[] | select(.profile=="Economy") | .codex.model) = "renamed-model"' "$ROOT/adapters/compatibility/v0.4.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.4.0.json"
     run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" codex researcher
     [ "$status" -eq 0 ]
     [[ "$output" == *'"model":"renamed-model"'* ]]
@@ -521,8 +521,8 @@ launch_env() {
     make_stub
     run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" codex researcher
     [ "$status" -eq 0 ]
-    tmp="$ROOT/adapters/compatibility/v0.3.0.json.tmp"
-    jq '.schema = "bogus"' "$ROOT/adapters/compatibility/v0.3.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.3.0.json"
+    tmp="$ROOT/adapters/compatibility/v0.4.0.json.tmp"
+    jq '.schema = "bogus"' "$ROOT/adapters/compatibility/v0.4.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.4.0.json"
     run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" codex researcher
     [ "$status" -eq 2 ]
 }
@@ -536,7 +536,7 @@ normalize_launch() {
     jq -S 'del(.coldId)' "$1"
 }
 
-@test "release: no flag and --release 0.3.0 emit equivalent descriptors; coldId is fresh per launch" {
+@test "release: no flag and --release 0.4.0 emit equivalent descriptors; coldId is fresh per launch" {
     make_root
     make_stub
     local client role want_model want_effort
@@ -545,7 +545,7 @@ normalize_launch() {
             run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" "$client" "$role"
             [ "$status" -eq 0 ]
             printf '%s\n' "${lines[0]}" >"$BATS_TEST_TMPDIR/default.json"
-            run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" "$client" "$role" --release 0.3.0
+            run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" "$client" "$role" --release 0.4.0
             [ "$status" -eq 0 ]
             printf '%s\n' "${lines[0]}" >"$BATS_TEST_TMPDIR/pinned.json"
             normalize_launch "$BATS_TEST_TMPDIR/default.json" >"$BATS_TEST_TMPDIR/default.norm"
@@ -567,18 +567,20 @@ normalize_launch() {
     done
 }
 
-@test "release: --release 0.2.0 in a v0.3.0 build fails closed before any matrix read" {
+@test "release: --release 0.2.0 and 0.3.0 in a v0.4.0 build fail closed before any matrix read" {
     make_root
     make_stub
-    # make_root ships v0.2.0.json on purpose: the refusal must come from the pin.
-    run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" codex researcher --release 0.2.0
-    [ "$status" -eq 2 ]
-    [[ "$output" == *"--release"* ]]
-    [[ "$output" == *"0.3.0"* ]]
-    [[ "$output" != *"loom-role-launch/v1"* ]]
-    [[ "$output" != *"gpt-5.6"* ]]
-    [[ "$output" != *"compatibility matrix"* ]]
-    [ ! -e "$RECORD" ]
+    # make_root ships v0.2.0.json and v0.3.0.json on purpose: refusal must come from the pin.
+    for prior in 0.2.0 0.3.0; do
+        run env LOOM_LAUNCH_ROLE_CODEX_BIN="$STUB" "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" codex researcher --release "$prior"
+        [ "$status" -eq 2 ]
+        [[ "$output" == *"--release"* ]]
+        [[ "$output" == *"0.4.0"* ]]
+        [[ "$output" != *"loom-role-launch/v1"* ]]
+        [[ "$output" != *"gpt-5.6"* ]]
+        [[ "$output" != *"compatibility matrix"* ]]
+        [ ! -e "$RECORD" ]
+    done
 }
 
 @test "release: LOOM_COMPATIBILITY_RELEASE in the environment is ignored" {
@@ -610,28 +612,28 @@ normalize_launch() {
 
 @test "release: a future release with no matrix fails closed with the pin message" {
     make_root
-    run env "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" claude researcher --release 0.4.0
+    run env "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" claude researcher --release 0.5.0
     [ "$status" -eq 2 ]
     [[ "$output" == *"--release"* ]]
-    [[ "$output" == *"0.3.0"* ]]
+    [[ "$output" == *"0.4.0"* ]]
     [[ "$output" != *"loom-role-launch/v1"* ]]
 }
 
-@test "release: a v0.3.0.json whose version is 0.4.0 fails closed with a version mismatch" {
+@test "release: a v0.4.0.json whose version is 0.5.0 fails closed with a version mismatch" {
     make_root
-    tmp="$ROOT/adapters/compatibility/v0.3.0.json.tmp"
-    jq '.version = "0.4.0"' "$ROOT/adapters/compatibility/v0.3.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.3.0.json"
+    tmp="$ROOT/adapters/compatibility/v0.4.0.json.tmp"
+    jq '.version = "0.5.0"' "$ROOT/adapters/compatibility/v0.4.0.json" >"$tmp" && mv "$tmp" "$ROOT/adapters/compatibility/v0.4.0.json"
     run env "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" claude researcher
     [ "$status" -eq 2 ]
     [[ "$output" == *"version mismatch"* ]]
 }
 
-@test "release: a symlinked v0.3.0.json fails closed even when its target is a valid matrix" {
+@test "release: a symlinked v0.4.0.json fails closed even when its target is a valid matrix" {
     make_root
     local outside="$BATS_TEST_TMPDIR/outside-matrix.json"
-    cp "$REPO_ROOT/plugins/loom/adapters/compatibility/v0.3.0.json" "$outside"
-    rm "$ROOT/adapters/compatibility/v0.3.0.json"
-    ln -s "$outside" "$ROOT/adapters/compatibility/v0.3.0.json"
+    cp "$REPO_ROOT/plugins/loom/adapters/compatibility/v0.4.0.json" "$outside"
+    rm "$ROOT/adapters/compatibility/v0.4.0.json"
+    ln -s "$outside" "$ROOT/adapters/compatibility/v0.4.0.json"
     run env "$LOOM_TEST_BASH" "$ROOT/bin/loom-launch-role" claude researcher
     [ "$status" -eq 2 ]
     [[ "$output" == *"symlink"* ]]
@@ -640,7 +642,7 @@ normalize_launch() {
 @test "release: --release without a value, or given twice, is a usage error" {
     launch claude researcher --release
     [ "$status" -eq 1 ]
-    launch claude researcher --release 0.3.0 --release 0.3.0
+    launch claude researcher --release 0.4.0 --release 0.4.0
     [ "$status" -eq 1 ]
 }
 

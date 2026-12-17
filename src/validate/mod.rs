@@ -510,7 +510,8 @@ impl Validator {
             .collect();
         for f in &self.files {
             if (f.starts_with("plugins/loom/adapters/fixtures/v0.2.0/metadata/")
-                || f.starts_with("plugins/loom/adapters/fixtures/v0.3.0/metadata/"))
+                || f.starts_with("plugins/loom/adapters/fixtures/v0.3.0/metadata/")
+                || f.starts_with("plugins/loom/adapters/fixtures/v0.4.0/metadata/"))
                 && f.ends_with(".json")
             {
                 surfaces.push(f.clone());
@@ -671,6 +672,10 @@ impl Validator {
                 "plugins/loom/schemas/loom-compatibility-matrix-v1.schema.json",
             ),
             (
+                "plugins/loom/adapters/compatibility/v0.4.0.json",
+                "plugins/loom/schemas/loom-compatibility-matrix-v1.schema.json",
+            ),
+            (
                 "plugins/loom/adapters/roots/claude-plugin-root-v1.json",
                 "plugins/loom/schemas/loom-installed-root-binding-v1.schema.json",
             ),
@@ -728,24 +733,24 @@ impl Validator {
             }
         }
 
-        let v030_fixtures = [
+        let v040_fixtures = [
             (
-                "plugins/loom/adapters/fixtures/v0.3.0/metadata/claude-manifest.json",
+                "plugins/loom/adapters/fixtures/v0.4.0/metadata/claude-manifest.json",
                 "plugins/loom/.claude-plugin/plugin.json",
                 "scripts/schemas/claude-plugin-2.1.216.schema.json",
             ),
             (
-                "plugins/loom/adapters/fixtures/v0.3.0/metadata/codex-manifest.json",
+                "plugins/loom/adapters/fixtures/v0.4.0/metadata/codex-manifest.json",
                 "plugins/loom/.codex-plugin/plugin.json",
                 "scripts/schemas/codex-plugin-0.144.6.schema.json",
             ),
             (
-                "plugins/loom/adapters/fixtures/v0.3.0/metadata/compatibility.json",
-                "plugins/loom/adapters/compatibility/v0.3.0.json",
+                "plugins/loom/adapters/fixtures/v0.4.0/metadata/compatibility.json",
+                "plugins/loom/adapters/compatibility/v0.4.0.json",
                 "plugins/loom/schemas/loom-compatibility-matrix-v1.schema.json",
             ),
         ];
-        for (fixture, live, schema_path) in v030_fixtures {
+        for (fixture, live, schema_path) in v040_fixtures {
             if !self.validate_json(fixture, schema_path) {
                 structurally_valid = false;
                 continue;
@@ -760,7 +765,31 @@ impl Validator {
             }
         }
 
-        let v020_fixtures = [
+        let historical_fixtures = [
+            (
+                "plugins/loom/adapters/fixtures/v0.3.0/metadata/claude-manifest.json",
+                "scripts/schemas/claude-plugin-2.1.216.schema.json",
+            ),
+            (
+                "plugins/loom/adapters/fixtures/v0.3.0/metadata/codex-manifest.json",
+                "scripts/schemas/codex-plugin-0.144.6.schema.json",
+            ),
+            (
+                "plugins/loom/adapters/fixtures/v0.3.0/metadata/compatibility.json",
+                "plugins/loom/schemas/loom-compatibility-matrix-v1.schema.json",
+            ),
+            (
+                "plugins/loom/adapters/fixtures/v0.3.0/metadata/host-hc.json",
+                "plugins/loom/schemas/loom-host-binding-v1.schema.json",
+            ),
+            (
+                "plugins/loom/adapters/fixtures/v0.3.0/metadata/host-orca.json",
+                "plugins/loom/schemas/loom-host-binding-v1.schema.json",
+            ),
+            (
+                "plugins/loom/adapters/fixtures/v0.3.0/metadata/root-antigravity.json",
+                "plugins/loom/schemas/loom-installed-root-binding-v1.schema.json",
+            ),
             (
                 "plugins/loom/adapters/fixtures/v0.2.0/metadata/claude-manifest.json",
                 "scripts/schemas/claude-plugin-2.1.216.schema.json",
@@ -790,7 +819,7 @@ impl Validator {
                 "plugins/loom/schemas/loom-installed-root-binding-v1.schema.json",
             ),
         ];
-        for (fixture, schema_path) in v020_fixtures {
+        for (fixture, schema_path) in historical_fixtures {
             if !self.validate_json(fixture, schema_path) {
                 structurally_valid = false;
             }
@@ -864,7 +893,7 @@ impl Validator {
         ] {
             if let Some(v) = val
                 && (v.get("name").and_then(|x| x.as_str()) != Some("loom")
-                    || v.get("version").and_then(|x| x.as_str()) != Some("0.3.0")
+                    || v.get("version").and_then(|x| x.as_str()) != Some("0.4.0")
                     || v.get("license").and_then(|x| x.as_str()) != Some("MIT")
                     || v.get("repository").and_then(|x| x.as_str())
                         != Some("https://github.com/craigeous/loom"))
@@ -921,7 +950,7 @@ impl Validator {
                 if src != "./plugins/loom" {
                     self.report(rel, "catalog source identity drift");
                 }
-                if req_ver && ent.get("version").and_then(|v| v.as_str()) != Some("0.3.0") {
+                if req_ver && ent.get("version").and_then(|v| v.as_str()) != Some("0.4.0") {
                     self.report(rel, "catalog release provenance drift");
                 }
                 if let Some(s) = ent.get("source").and_then(|v| v.as_str()) {
@@ -1229,7 +1258,11 @@ impl Validator {
         let dir = ".docs/evaluations/release-evidence/";
         let releases: Vec<String> = match &self.release_version {
             Some(v) => vec![v.clone()],
-            None => vec!["0.2.0".to_string(), "0.3.0".to_string()],
+            None => vec![
+                "0.2.0".to_string(),
+                "0.3.0".to_string(),
+                "0.4.0".to_string(),
+            ],
         };
         let tracked = self.files.clone();
 
@@ -1361,18 +1394,18 @@ impl Validator {
     }
 
     fn validate_host_binding(&mut self) {
-        let v030_path = "plugins/loom/adapters/compatibility/v0.3.0.json";
+        let v040_path = "plugins/loom/adapters/compatibility/v0.4.0.json";
         self.validate_json(
-            v030_path,
+            v040_path,
             "plugins/loom/schemas/loom-compatibility-matrix-v1.schema.json",
         );
-        let v030 = self.read_json(v030_path);
+        let v040 = self.read_json(v040_path);
 
         let hosts = [
             (
                 "hc",
                 "plugins/loom/adapters/hosts/hc-host-v1.json",
-                "plugins/loom/adapters/fixtures/v0.3.0/metadata/host-hc.json",
+                "plugins/loom/adapters/fixtures/v0.4.0/metadata/host-hc.json",
                 "plugins/loom/bin/loom-host-hc",
                 "0.1.16",
                 "loom-host-hc",
@@ -1380,7 +1413,7 @@ impl Validator {
             (
                 "orca",
                 "plugins/loom/adapters/hosts/orca-host-v1.json",
-                "plugins/loom/adapters/fixtures/v0.3.0/metadata/host-orca.json",
+                "plugins/loom/adapters/fixtures/v0.4.0/metadata/host-orca.json",
                 "plugins/loom/bin/loom-host-orca",
                 "1.4.250",
                 "loom-host-orca",
@@ -1419,7 +1452,7 @@ impl Validator {
         for (key, live_path, fixture_path, helper_path, expected_floor, helper_name) in hosts {
             let live_binding = self.read_json(live_path);
 
-            let hf_entry = v030
+            let hf_entry = v040
                 .as_ref()
                 .and_then(|v| v.get("hostFloors"))
                 .and_then(|h| h.get(key));
@@ -1431,7 +1464,7 @@ impl Validator {
                     let lb_floor = lb.get("floor").and_then(|v| v.as_str()).unwrap_or("");
                     if hf_floor != lb_floor {
                         self.report(
-                            v030_path,
+                            v040_path,
                             &format!("hostFloors.{key}.floor '{hf_floor}' does not match host binding floor '{lb_floor}'"),
                         );
                     }
@@ -1439,13 +1472,13 @@ impl Validator {
                     let lb_helper = lb.get("helper").and_then(|v| v.as_str()).unwrap_or("");
                     if hf_helper != lb_helper {
                         self.report(
-                            v030_path,
+                            v040_path,
                             &format!("hostFloors.{key}.helper '{hf_helper}' does not match host binding helper '{lb_helper}'"),
                         );
                     }
                 }
             } else {
-                self.report(v030_path, &format!("missing hostFloors.{key} entry"));
+                self.report(v040_path, &format!("missing hostFloors.{key} entry"));
             }
 
             if let Some(lb) = &live_binding
@@ -1469,7 +1502,7 @@ impl Validator {
                     .unwrap_or("");
                 self.report(
                     fixture_path,
-                    &format!("missing v0.3.0 {stem} metadata fixture"),
+                    &format!("missing v0.4.0 {stem} metadata fixture"),
                 );
             } else {
                 self.validate_json(
@@ -1524,8 +1557,8 @@ impl Validator {
 
     fn validate_antigravity_root(&mut self) {
         let root_path = "plugins/loom/adapters/roots/antigravity-plugin-root-v1.json";
-        let fixture_path = "plugins/loom/adapters/fixtures/v0.3.0/metadata/root-antigravity.json";
-        let v030_path = "plugins/loom/adapters/compatibility/v0.3.0.json";
+        let fixture_path = "plugins/loom/adapters/fixtures/v0.4.0/metadata/root-antigravity.json";
+        let v040_path = "plugins/loom/adapters/compatibility/v0.4.0.json";
 
         let live_ok = self.safe_node(root_path, false, true).is_some();
         let fixture_ok = self.safe_node(fixture_path, false, true).is_some();
@@ -1535,7 +1568,7 @@ impl Validator {
         if !fixture_ok {
             self.report(
                 fixture_path,
-                "missing v0.3.0 root-antigravity metadata fixture",
+                "missing v0.4.0 root-antigravity metadata fixture",
             );
         }
         if live_ok && fixture_ok {
@@ -1553,16 +1586,16 @@ impl Validator {
             }
         }
 
-        if let Some(v030) = self.read_json(v030_path)
-            && v030.is_object()
-            && v030
+        if let Some(v040) = self.read_json(v040_path)
+            && v040.is_object()
+            && v040
                 .get("clientFloors")
                 .and_then(|c| c.get("antigravity"))
                 .and_then(|v| v.as_str())
                 != Some("1.4.12")
         {
             self.report(
-                v030_path,
+                v040_path,
                 "missing or invalid clientFloors.antigravity entry (expected '1.4.12')",
             );
         }
@@ -3037,11 +3070,19 @@ impl Validator {
             }
         }
 
+        let has_040 = lines
+            .iter()
+            .enumerate()
+            .any(|(i, l)| outside_fence[i] && *l == "## [0.4.0]");
         let has_030 = lines
             .iter()
             .enumerate()
             .any(|(i, l)| outside_fence[i] && *l == "## [0.3.0]");
-        let target_heading = if self.release_version.as_deref() == Some("0.3.0") || has_030 {
+        let target_heading = if self.release_version.as_deref() == Some("0.4.0")
+            || (self.release_version.is_none() && has_040)
+        {
+            "## [0.4.0]"
+        } else if self.release_version.as_deref() == Some("0.3.0") || has_030 {
             "## [0.3.0]"
         } else {
             "## [0.2.0]"

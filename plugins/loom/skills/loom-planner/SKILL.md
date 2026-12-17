@@ -6,7 +6,7 @@ description: Codex cold-subagent binding for loom's planner role — turns inten
 # loom-planner — Codex role binding
 
 **Profile:** Deep review — resolved via `loom-launch-role` from
-`plugins/loom/adapters/compatibility/v0.3.0.json` for your client's `model` and
+`plugins/loom/adapters/compatibility/v0.4.0.json` for your client's `model` and
 effort.
 
 **Installed-root bootstrap.** Resolve the physical installed plugin root by

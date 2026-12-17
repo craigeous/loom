@@ -37,7 +37,7 @@ loom is a multi-client plugin (Claude Code, Codex CLI, Antigravity; see `README.
 ## Map (where authoritative things live)
 
 - **`plugins/loom/`** — commands/agents (thin Claude adapters), `roles/*.md` (canonical role contracts), `skills/loom-*` (shared workflow bodies), hooks, and Claude/Codex manifests (`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`).
-- **`plugins/loom/adapters/`** — versioned compatibility matrices (`v0.2.0`, `v0.3.0`), installed-root/host bindings, and release fixtures.
+- **`plugins/loom/adapters/`** — versioned compatibility matrices (`v0.2.0`, `v0.3.0`, `v0.4.0`), installed-root/host bindings, and release fixtures.
 - **`.docs/`** — loom's own design memory (`spec/`, `ADR/`, `status/`, `slice-plans/`, `evaluations/`); not a plugin component.
 - **`plugins/loom/hooks/`** — `git-identity-guard.sh`, `role-governance-guard.sh`, and `precompact-write-ahead-backstop.sh`; shared `hooks.json` with policy/wire split across clients.
 - **`src/` & `plugins/loom/bin/`** — Rust `loom` crate (`doctor`, `host`, `run`, `decide`, `validate`, `profile`, `verify-identity`, `resolve-helper`, `hook`, `land`, `launch-role`, `host-hc`, `host-orca`, `coord`, `review`, `eval-workspace`) installed at `~/.local/bin/loom` with thin Bash 3.2+ shims in `plugins/loom/bin/`, `plugins/loom/hooks/`, and `scripts/validate-repository`.

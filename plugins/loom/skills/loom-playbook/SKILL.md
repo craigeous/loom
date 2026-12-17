@@ -101,7 +101,7 @@ UNVERIFIED until it has run green once.
 ## Capability profiles & model tiers (ADR 0002, 0012, 0027, 0034)
 
 - **Economy** (`researcher`) · **Standard** (`developer`, `orchestrator`) · **Deep review** (`planner`, `plan-evaluator`, `code-evaluator`).
-- Exact per-client models and efforts are resolved via `loom-launch-role` and [`../../adapters/compatibility/v0.3.0.json`](../../adapters/compatibility/v0.3.0.json) (precedence: CLI > `.docs/loom-models.json` > ambient config > matrix fallback).
+- Exact per-client models and efforts are resolved via `loom-launch-role` and [`../../adapters/compatibility/v0.4.0.json`](../../adapters/compatibility/v0.4.0.json) (precedence: CLI > `.docs/loom-models.json` > ambient config > matrix fallback).
 
 ## Roles & Surfaces (ADR 0001, 0004, 0018)
 

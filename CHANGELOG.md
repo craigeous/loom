@@ -4,6 +4,15 @@ All notable changes to loom are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0]
+
+- M10 — Native Rust runtime, autopilot runner, Tier 3 host execution, and stack gates (macOS arm64):
+  - Migrated all runtime helpers, hooks, `loom launch-role`, and zero-Node `loom validate` into the native Rust `loom` binary (`target/release/loom` / `~/.local/bin/loom`), keeping thin POSIX Bash 3.2+ shims.
+  - Enabled Tier 3 authoring-only execution on Orca (`orca >= 1.4.250`) and Herdr (`hc >= 0.1.16`) with per-step `.rc` exit sentinels and isolated POSIX cross-family evaluator delegation (ADR 0036).
+  - Automated `loom run` loop orchestration with `--eval-workspace`, `--no-eval-workspace`, `--finder-cmd`, 3-finder `local-review`, sanitized `loom-eval-workspace` gating, and automated `finalize`.
+  - Enforced real risk-tiered workflow profiles (`light`, `standard`, `strict`) and default single-commit squash landing via `loom-land` (ADR 0028, ADR 0035), plus optional `loom decide` integration.
+  - Shipped verified Go (`go.md`), Node/TypeScript (`node.md`), and Python (`python.md`) stack gate templates alongside `rust.md` and `shell.md`.
+
 ## [0.3.0]
 
 - M9 — Extended harness support and release conformance:

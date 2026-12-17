@@ -35,7 +35,7 @@ Resolve allowlisted helpers (`loom-coord`, `loom-verify-identity`, `loom-review`
   "<repo-root>/.agents/skills/<skill>/SKILL.md" <helper>
 ```
 
-Verifies physical containment, non-symlink regular files, YAML frontmatter identity (`name`), and SemVer (`X.Y.Z`, currently `0.3.0`) in both `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`.
+Verifies physical containment, non-symlink regular files, YAML frontmatter identity (`name`), and SemVer (`X.Y.Z`, currently `0.4.0`) in both `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`.
 
 ### 2. Deterministic Cold Role Launch (`loom-launch-role antigravity <role>`)
 
@@ -45,7 +45,7 @@ Before spawning any role (`researcher`, `planner`, `plan-evaluator`, `developer`
 <repo-root>/plugins/loom/bin/loom-launch-role antigravity <role>
 ```
 
-For cross-family evaluation, pass `auto <evaluator-role> --routing-file <abs-path>`. `loom-launch-role` rejects nested delegation (`LOOM_LAUNCH_ROLE_ACTIVE`), validates [`plugins/loom/adapters/compatibility/v0.3.0.json`](plugins/loom/adapters/compatibility/v0.3.0.json), resolves the model (`CLI > .docs/loom-models.json > agy models cache > matrix fallback`), hashes [`plugins/loom/roles/`](plugins/loom/roles/) prompts, and outputs `loom-role-launch/v1` JSON (`subagentName`, `model`, `enableSubagentTools: false`, `enableWriteTools: true`, `rolePromptPath`, `rolePromptSha256`, `environment.LOOM_ROLE`).
+For cross-family evaluation, pass `auto <evaluator-role> --routing-file <abs-path>`. `loom-launch-role` rejects nested delegation (`LOOM_LAUNCH_ROLE_ACTIVE`), validates [`plugins/loom/adapters/compatibility/v0.4.0.json`](plugins/loom/adapters/compatibility/v0.4.0.json), resolves the model (`CLI > .docs/loom-models.json > agy models cache > matrix fallback`), hashes [`plugins/loom/roles/`](plugins/loom/roles/) prompts, and outputs `loom-role-launch/v1` JSON (`subagentName`, `model`, `enableSubagentTools: false`, `enableWriteTools: true`, `rolePromptPath`, `rolePromptSha256`, `environment.LOOM_ROLE`).
 
 ### 3. Workflows, Profiles & CLI
 

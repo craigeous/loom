@@ -720,7 +720,7 @@ EOF
 
 @test "release fixture drift fails independently" {
     make_metadata_root
-    mutate_json plugins/loom/adapters/fixtures/v0.3.0/metadata/claude-manifest.json '.description="fixture drift"'
+    mutate_json plugins/loom/adapters/fixtures/v0.4.0/metadata/claude-manifest.json '.description="fixture drift"'
     metadata
     [ "$status" -ne 0 ]
     [[ "$output" == *"claude-manifest.json: release fixture differs"* ]]
@@ -736,7 +736,7 @@ EOF
 
 @test "release fixture equality preserves array order" {
     make_metadata_root
-    mutate_json plugins/loom/adapters/fixtures/v0.3.0/metadata/compatibility.json '.workflows |= reverse'
+    mutate_json plugins/loom/adapters/fixtures/v0.4.0/metadata/compatibility.json '.workflows |= reverse'
     metadata
     [ "$status" -ne 0 ]
     [[ "$output" == *"compatibility.json: release fixture differs"* ]]
@@ -2969,39 +2969,39 @@ install_correction() {
     done
 }
 
-@test "host binding: missing or wrong hostFloors in v0.3.0.json is reported" {
+@test "host binding: missing or wrong hostFloors in v0.4.0.json is reported" {
     make_metadata_root
-    mutate_json plugins/loom/adapters/compatibility/v0.3.0.json 'del(.hostFloors)'
+    mutate_json plugins/loom/adapters/compatibility/v0.4.0.json 'del(.hostFloors)'
     metadata
     [ "$status" -eq 1 ]
     [[ "$output" == *"missing hostFloors.hc entry"* ]]
 
     make_metadata_root
-    mutate_json plugins/loom/adapters/compatibility/v0.3.0.json 'del(.hostFloors.orca)'
+    mutate_json plugins/loom/adapters/compatibility/v0.4.0.json 'del(.hostFloors.orca)'
     metadata
     [ "$status" -eq 1 ]
     [[ "$output" == *"missing hostFloors.orca entry"* ]]
 
     make_metadata_root
-    mutate_json plugins/loom/adapters/compatibility/v0.3.0.json '.hostFloors.hc.floor = "0.1.15"'
+    mutate_json plugins/loom/adapters/compatibility/v0.4.0.json '.hostFloors.hc.floor = "0.1.15"'
     metadata
     [ "$status" -eq 1 ]
     [[ "$output" == *"hostFloors.hc.floor"* ]]
 
     make_metadata_root
-    mutate_json plugins/loom/adapters/compatibility/v0.3.0.json '.hostFloors.hc.helper = "wrong-helper"'
+    mutate_json plugins/loom/adapters/compatibility/v0.4.0.json '.hostFloors.hc.helper = "wrong-helper"'
     metadata
     [ "$status" -eq 1 ]
     [[ "$output" == *"hostFloors.hc.helper"* ]]
 
     make_metadata_root
-    mutate_json plugins/loom/adapters/compatibility/v0.3.0.json '.hostFloors.orca.floor = "1.4.249"'
+    mutate_json plugins/loom/adapters/compatibility/v0.4.0.json '.hostFloors.orca.floor = "1.4.249"'
     metadata
     [ "$status" -eq 1 ]
     [[ "$output" == *"hostFloors.orca.floor"* ]]
 
     make_metadata_root
-    mutate_json plugins/loom/adapters/compatibility/v0.3.0.json '.hostFloors.orca.helper = "wrong-helper"'
+    mutate_json plugins/loom/adapters/compatibility/v0.4.0.json '.hostFloors.orca.helper = "wrong-helper"'
     metadata
     [ "$status" -eq 1 ]
     [[ "$output" == *"hostFloors.orca.helper"* ]]
@@ -3027,28 +3027,28 @@ install_correction() {
 
 @test "host binding: fixture drifting from live binding or missing fixture is reported" {
     make_metadata_root
-    mutate_json plugins/loom/adapters/fixtures/v0.3.0/metadata/host-hc.json '.floor = "0.1.17"'
+    mutate_json plugins/loom/adapters/fixtures/v0.4.0/metadata/host-hc.json '.floor = "0.1.17"'
     metadata
     [ "$status" -eq 1 ]
     [[ "$output" == *"release fixture differs from"* ]]
 
     make_metadata_root
-    rm -f "$TEST_ROOT/plugins/loom/adapters/fixtures/v0.3.0/metadata/host-hc.json"
+    rm -f "$TEST_ROOT/plugins/loom/adapters/fixtures/v0.4.0/metadata/host-hc.json"
     metadata
     [ "$status" -eq 1 ]
-    [[ "$output" == *"missing v0.3.0 host-hc metadata fixture"* ]]
+    [[ "$output" == *"missing v0.4.0 host-hc metadata fixture"* ]]
 
     make_metadata_root
-    mutate_json plugins/loom/adapters/fixtures/v0.3.0/metadata/host-orca.json '.floor = "1.4.251"'
+    mutate_json plugins/loom/adapters/fixtures/v0.4.0/metadata/host-orca.json '.floor = "1.4.251"'
     metadata
     [ "$status" -eq 1 ]
     [[ "$output" == *"release fixture differs from"* ]]
 
     make_metadata_root
-    rm -f "$TEST_ROOT/plugins/loom/adapters/fixtures/v0.3.0/metadata/host-orca.json"
+    rm -f "$TEST_ROOT/plugins/loom/adapters/fixtures/v0.4.0/metadata/host-orca.json"
     metadata
     [ "$status" -eq 1 ]
-    [[ "$output" == *"missing v0.3.0 host-orca metadata fixture"* ]]
+    [[ "$output" == *"missing v0.4.0 host-orca metadata fixture"* ]]
 }
 
 @test "host binding: missing or non-executable loom-host helpers are reported" {
@@ -3116,27 +3116,27 @@ install_correction() {
     [ "$status" -eq 1 ]
 
     make_metadata_root
-    mutate_json plugins/loom/adapters/fixtures/v0.3.0/metadata/root-antigravity.json '.expectedVersion = "0.4.0"'
+    mutate_json plugins/loom/adapters/fixtures/v0.4.0/metadata/root-antigravity.json '.expectedVersion = "0.4.0"'
     metadata
     [ "$status" -eq 1 ]
     [[ "$output" == *"release fixture differs from"* ]]
 
     make_metadata_root
-    rm -f "$TEST_ROOT/plugins/loom/adapters/fixtures/v0.3.0/metadata/root-antigravity.json"
+    rm -f "$TEST_ROOT/plugins/loom/adapters/fixtures/v0.4.0/metadata/root-antigravity.json"
     metadata
     [ "$status" -eq 1 ]
-    [[ "$output" == *"missing v0.3.0 root-antigravity metadata fixture"* ]]
+    [[ "$output" == *"missing v0.4.0 root-antigravity metadata fixture"* ]]
 }
 
-@test "antigravity root: v0.3.0 matrix clientFloors.antigravity drift or omission is reported" {
+@test "antigravity root: v0.4.0 matrix clientFloors.antigravity drift or omission is reported" {
     make_metadata_root
-    mutate_json plugins/loom/adapters/compatibility/v0.3.0.json 'del(.clientFloors.antigravity)'
+    mutate_json plugins/loom/adapters/compatibility/v0.4.0.json 'del(.clientFloors.antigravity)'
     metadata
     [ "$status" -eq 1 ]
     [[ "$output" == *"missing or invalid clientFloors.antigravity entry"* ]]
 
     make_metadata_root
-    mutate_json plugins/loom/adapters/compatibility/v0.3.0.json '.clientFloors.antigravity = "1.4.11"'
+    mutate_json plugins/loom/adapters/compatibility/v0.4.0.json '.clientFloors.antigravity = "1.4.11"'
     metadata
     [ "$status" -eq 1 ]
     [[ "$output" == *"missing or invalid clientFloors.antigravity entry"* ]]
@@ -3187,4 +3187,42 @@ install_v030_release_evidence() {
     metadata
     [ "$status" -eq 1 ]
     [[ "$output" == *"evaluatorDelegation"* ]]
+}
+
+install_v040_release_evidence() {
+    mkdir -p "$TEST_ROOT/.docs/evaluations/release-evidence"
+    jq '
+      .release = "0.4.0"
+      | .tag = "v0.4.0"
+      | .matrix = "plugins/loom/adapters/compatibility/v0.4.0.json"
+      | .pairs[0].e1.matrix = "plugins/loom/adapters/compatibility/v0.4.0.json"
+      | .pairs[1].e1.matrix = "plugins/loom/adapters/compatibility/v0.4.0.json"
+      | .pairs += [
+          (.pairs[0] | .harness = "antigravity-cli" | .client = "antigravity" | .floor = "1.4.12" | .e1.entry = "antigravity" | .e2.binding = "antigravity-plugin-root/v1" | .authSource = "host-account-isolated"),
+          (.pairs[0] | .harness = "orca-host" | .client = "orca" | .floor = "1.4.250" | .e1.entry = "orca" | .e2.binding = "orca-host/v1" | .authSource = "host-session-isolated" | .evaluatorDelegation = {
+            evaluatorHarness: "codex-cli", evaluatorFamily: "openai", workspace: "isolated-posix", verified: true
+          }),
+          (.pairs[0] | .harness = "hc-host" | .client = "hc" | .floor = "0.1.16" | .e1.entry = "hc" | .e2.binding = "hc-host/v1" | .authSource = "host-session-isolated" | .evaluatorDelegation = {
+            evaluatorHarness: "claude-code-cli", evaluatorFamily: "anthropic", workspace: "isolated-posix", verified: true
+          })
+        ]
+      | .ownerAck.pairs = ["claude-code-cli", "codex-cli", "antigravity-cli", "orca-host", "hc-host"]
+    ' "$REPOSITORY_ROOT/scripts/tests/fixtures/release-evidence/v0.2.0-valid.json.in" >"$TEST_ROOT/.docs/evaluations/release-evidence/v0.4.0.json"
+}
+
+@test "release evidence: --release 0.4.0 fails when v0.4.0.json is absent" {
+    make_metadata_root
+    install_v030_release_evidence
+    run "$LOOM_NODE" "$VALIDATOR" --root "$TEST_ROOT" --release 0.4.0
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"release evidence record is required for --release 0.4.0"* ]]
+}
+
+@test "release evidence: valid v0.4.0 5-harness record passes metadata and --release 0.4.0" {
+    make_metadata_root
+    install_v040_release_evidence
+    metadata
+    [ "$status" -eq 0 ]
+    run "$LOOM_NODE" "$VALIDATOR" --root "$TEST_ROOT" --release 0.4.0
+    [ "$status" -eq 0 ]
 }

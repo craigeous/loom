@@ -42,7 +42,7 @@ Entry point for OpenAI Codex agents working in or running Loom from `/Users/crai
    ```sh
    loom-resolve-helper codex "<abs-path-to-skills>/<skill>/SKILL.md" <helper>
    ```
-2. Launch cold roles strictly through `plugins/loom/bin/loom-launch-role codex <role>` (or `auto <evaluator-role> --routing-file <abs-path>`), which validates [`plugins/loom/adapters/compatibility/v0.3.0.json`](plugins/loom/adapters/compatibility/v0.3.0.json) and enforces one-level isolation + cross-family evaluation.
+2. Launch cold roles strictly through `plugins/loom/bin/loom-launch-role codex <role>` (or `auto <evaluator-role> --routing-file <abs-path>`), which validates [`plugins/loom/adapters/compatibility/v0.4.0.json`](plugins/loom/adapters/compatibility/v0.4.0.json) and enforces one-level isolation + cross-family evaluation.
 
 ## Repository map & gates
 
