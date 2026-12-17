@@ -91,8 +91,9 @@ archived on landing. On conflict, the spec wins.
 ## Gates (`gates/`)
 
 The gate is `format → lint → test`, run in that order before a slice is
-`Implemented`. **Verified gates ship for Rust (`gates/rust.md`) and Shell
-(`gates/shell.md`).** For an unknown stack, the full learn-a-gate path is
+`Implemented`. **Verified gates ship for Rust (`gates/rust.md`), Shell
+(`gates/shell.md`), Go (`gates/go.md`), Node / TypeScript (`gates/node.md`), and
+Python (`gates/python.md`).** For an unknown stack, the full learn-a-gate path is
 specified in `references/gate-learning.md` (inspect tooling → propose →
 owner-confirm → run-green-once → record `gates/<stack>.md`). A gate stays
 UNVERIFIED until it has run green once.

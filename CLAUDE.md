@@ -41,7 +41,7 @@ loom is a multi-client plugin (Claude Code, Codex CLI, Antigravity; see `README.
 - **`.docs/`** — loom's own design memory (`spec/`, `ADR/`, `status/`, `slice-plans/`, `evaluations/`); not a plugin component.
 - **`plugins/loom/hooks/`** — `git-identity-guard.sh`, `role-governance-guard.sh`, and `precompact-write-ahead-backstop.sh`; shared `hooks.json` with policy/wire split across clients.
 - **`src/` & `plugins/loom/bin/`** — Rust `loom` crate (`doctor`, `host`, `run`, `decide`, `validate`, `profile`, `verify-identity`, `resolve-helper`, `hook`, `land`, `launch-role`, `host-hc`, `host-orca`, `coord`, `review`, `eval-workspace`) installed at `~/.local/bin/loom` with thin Bash 3.2+ shims in `plugins/loom/bin/`, `plugins/loom/hooks/`, and `scripts/validate-repository`.
-- **`gates/rust.md` & `gates/shell.md`** — verified Rust and Shell gates; unknown stacks follow `references/gate-learning.md`.
+- **`gates/*.md`** — verified gates (`rust.md`, `shell.md`, `go.md`, `node.md`, `python.md`); unknown stacks follow `references/gate-learning.md`.
 - **`references/`** — `init-detection.md`, `greenfield.md`, `unaligned.md`, `initialized.md`, `status-machine.md`, `tooling.md`, `parallelism.md`, `review-findings.md`, `orchestration.md`, `commit-convention.md`, `severity.md`.
 
 ## Gate & Update Discipline

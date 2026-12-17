@@ -1,17 +1,20 @@
 # Gate Learning (Unknown Stack)
 
 The mechanism the orchestrator runs when an init body encounters a stack with
-no known `gates/<stack>.md` — i.e. any stack other than the verified Rust gate.
+no known `gates/<stack>.md` — i.e. any stack outside the verified gates
+([`../gates/rust.md`](../gates/rust.md), [`../gates/shell.md`](../gates/shell.md),
+[`../gates/go.md`](../gates/go.md), [`../gates/node.md`](../gates/node.md), and
+[`../gates/python.md`](../gates/python.md)).
 
 Authority: [`../../../../../.docs/spec/06-init-modes.md`](../../../../../.docs/spec/06-init-modes.md)
 *Gate establishment* (2nd + 3rd bullets).
 Spec `06-init-modes.md` wins on any conflict.
 
 Precondition: an init body (Greenfield Step E / Unaligned Step 2 / Initialized
-re-application) has detected a non-Rust or otherwise unknown stack and has not
-found a corresponding `gates/<stack>.md` in the playbook. The **verified Rust
-gate** (`Cargo.toml` at repo/workspace root → [`../gates/rust.md`](../gates/rust.md))
-short-circuits this body entirely — gate-learning only runs for stacks the
+re-application) has detected an unknown stack and has not
+found a corresponding `gates/<stack>.md` in the playbook. Known stacks (starting with
+`Cargo.toml` → [`../gates/rust.md`](../gates/rust.md))
+short-circuit directly to their verified gate — gate-learning only runs for stacks the
 playbook does not yet know.
 
 ---
@@ -175,6 +178,6 @@ mechanism does not need to run again for that stack.
 Re-running gate-learning on a stack that now **has** a recorded `gates/<stack>.md`
 is a no-op for the learning path — that stack is now a known gate and takes the
 verified-gate path in the init body (same short-circuit that applies to
-`../gates/rust.md`). Gate-learning never clobbers a confirmed gate that is already
+the bundled verified gates under `../gates/`). Gate-learning never clobbers a confirmed gate that is already
 recorded in the project `CLAUDE.md` (never-clobber, consistent with
 `initialized.md` re-application).

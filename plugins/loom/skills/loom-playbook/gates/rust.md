@@ -17,5 +17,7 @@ Notes:
 - For a workspace, run from the workspace root; add `--workspace` to clippy/test if
   members aren't picked up by default.
 - The code evaluator **re-runs** this gate; it does not trust the recorded result.
-- Rust and Shell ([shell.md](shell.md)) are the verified gates that ship with loom.
-  New stacks get a gate created during init and recorded as `gates/<stack>.md`.
+- Rust, Shell ([shell.md](shell.md)), Go ([go.md](go.md)), Node / TypeScript
+  ([node.md](node.md)), and Python ([python.md](python.md)) are the verified gates that
+  ship with loom. New stacks get a gate created during init and recorded as
+  `gates/<stack>.md`.

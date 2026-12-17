@@ -94,7 +94,7 @@ Inside any git repository you want Loom to manage:
    - **Codex CLI:** `$loom-init`
    - **Antigravity:** ask the agent to run the `loom-init` skill
 
-Loom classifies the repo (**Greenfield**, **Unaligned**, or **Initialized**), scaffolds `.docs/`, confirms or learns your `format → lint → test` gate (verified gates ship for [Rust](plugins/loom/skills/loom-playbook/gates/rust.md) and [Shell](plugins/loom/skills/loom-playbook/gates/shell.md)), and leaves the repo ready to run. Existing tracked `.docs/` state is untouched across plugin upgrades.
+Loom classifies the repo (**Greenfield**, **Unaligned**, or **Initialized**), scaffolds `.docs/`, confirms or learns your `format → lint → test` gate (verified gates ship for [Rust](plugins/loom/skills/loom-playbook/gates/rust.md), [Shell](plugins/loom/skills/loom-playbook/gates/shell.md), [Go](plugins/loom/skills/loom-playbook/gates/go.md), [Node / TypeScript](plugins/loom/skills/loom-playbook/gates/node.md), and [Python](plugins/loom/skills/loom-playbook/gates/python.md)), and leaves the repo ready to run. Existing tracked `.docs/` state is untouched across plugin upgrades.
 
 ---
 
