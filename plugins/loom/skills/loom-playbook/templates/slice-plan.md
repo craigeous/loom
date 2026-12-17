@@ -1,7 +1,7 @@
 # <Slice Title>
 
 Status: Draft
-Target specs: <e.g. 03-foo.md, 05-bar.md>
+Target specs: <e.g. 03-foo.md (AC-1, AC-2), 05-bar.md>
 Target size: <= <N> LOC net change (keep this plan document <= 250 lines)
 
 ## Context
@@ -35,8 +35,9 @@ sections; record round deltas only in `## Revision Log` below.>
 
 <The exact gate that must pass, the fast targeted command(s) for developer
 iteration (e.g. `bats --filter ...`), and which tests prove new behavior and guard
-against regressions. For a refactor, name the existing tests that must pass
-unchanged as the regression proof.>
+against regressions. Map new tests explicitly to the target spec's numbered
+acceptance criteria (`AC-1`, `AC-2`, …) where defined. For a refactor, name the
+existing tests that must pass unchanged as the regression proof.>
 
 ## Notes
 

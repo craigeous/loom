@@ -121,6 +121,16 @@ By default, `loom-land` uses `--history squash`:
 - Cleanup afterward uses read-only `loom-land --verify-integrated` so branches/worktrees can be removed cleanly even when slice commits were squashed.
 - Pass `--history granular` if you intentionally want merge + finalize commits preserved on the target branch.
 
+### Spec & Slice-Plan Authoring
+
+Loom treats specs and slice-plans as compact, testable engineering contracts rather than open-ended prose:
+
+- **Clarify before drafting:** On new specs or major amendments, the planner surfaces the 3–5 highest-leverage unresolved ambiguities (`Status: Needs Clarification`) for owner answers before drafting.
+- **Concrete contracts & `AC-*` criteria:** Specs define exact interfaces/schemas/exit codes, numbered mechanically testable acceptance criteria (`AC-1`, `AC-2`, …), and explicit failure modes so slice-plan tests map 1:1 to requirements.
+- **Compact size budgets (`<= 250` lines):** Both specs and slice-plans target `<= 250` lines (splitting larger subsystems), and slice-plans carry an explicit implementation LOC budget (`Target size: <= <N> LOC`).
+- **Tiered ADR authority:** ADRs are required for durable architectural choices (runtime, storage, security boundaries, shared contracts); routine feature specs may ground directly on an owner brief or approved research note.
+- **Frozen specs with fast in-place amendments:** Developers never edit specs during implementation, while planning updates specs/plans **in place** with a one-line `## Revision Log` entry instead of append-only round churn.
+
 ---
 
 ## How to Use loom

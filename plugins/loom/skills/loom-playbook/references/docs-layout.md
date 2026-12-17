@@ -37,5 +37,8 @@ note per-slice history stays in `status/progress.md`.
 
 ## Conflict rule
 
-`spec/` wins over `slice-plans/`. Accepted `ADR/` entries are immutable. Approved
-specs are frozen — changed only through a new planning cycle.
+`spec/` wins over `slice-plans/`. Accepted `ADR/` entries are immutable, and
+tiered authority reserves ADRs for durable architectural choices (routine
+feature specs may ground directly on an owner brief or approved research note).
+Approved specs are frozen — updated only via focused in-place amendments through
+a planning cycle.

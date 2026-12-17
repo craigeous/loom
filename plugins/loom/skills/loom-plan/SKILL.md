@@ -23,8 +23,12 @@ Focus: the workflow argument (if empty, advance the next thing per
    the cold launch itself; Claude: launch natively per `roles/planner.md` /
    `agents/planner.md` using its printed configuration). Give it the focus and
    current `.docs/` context (research, approved specs/ADRs, status).
-2. The role authors/revises an ADR, spec, or slice-plan from the playbook
-   templates, sets `Status: Plan Review` (or `Draft` while working), and commits
+2. For new specs or major amendments with unresolved ambiguities, the role
+   surfaces 3–5 clarifying questions in `## Notes` (`Status: Needs Clarification`)
+   for owner input before drafting. It then authors/revises the ADR, spec, or
+   slice-plan from the playbook templates (reserving ADRs for architectural choices;
+   routine feature specs may ground on an owner brief or approved research note),
+   sets `Status: Plan Review` (or `Draft` while working), and commits
    author-neutral. The planner is the sole writer of `spec/` and `ADR/`.
 3. Verify the commit; report the artifact path and that it's ready for
    `loom-eval-plan`.

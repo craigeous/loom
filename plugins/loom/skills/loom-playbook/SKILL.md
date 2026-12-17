@@ -33,10 +33,17 @@ archived on landing. On conflict, the spec wins.
 | Artifact   | Template                | Authored by | Status flow |
 |------------|-------------------------|-------------|-------------|
 | Research   | `research.md`           | researcher  | Draft → Research Review → Approved |
-| ADR        | `adr.md`                | planner     | Draft → Plan Review → Approved (then immutable) |
-| Spec       | `spec.md`               | planner     | Draft → Plan Review → Approved (then frozen) |
+| ADR        | `adr.md`                | planner     | Draft → Plan Review → Approved (for durable architectural decisions; then immutable) |
+| Spec       | `spec.md`               | planner     | Draft → Plan Review → Approved (`<= 250` lines; frozen, amended in place via planning) |
 | Slice-plan | `slice-plan.md`         | planner     | Draft → Plan Review → Approved → In Progress → Implemented → (code review) → Ready to Publish → Landed → Archived *(Light skips Plan Review & 3-finder local review on non-spec/non-ADR changes)* |
 | Evaluation | `evaluation.md`         | evaluators  | (verdict file, not gated) |
+
+### Spec & Slice Authoring Discipline
+
+- **Clarify before drafting:** On new specs or major amendments, surface the 3–5 highest-leverage unresolved ambiguities to the owner (`Status: Needs Clarification`) before drafting full prose.
+- **Tiered ADR authority:** Require an accepted ADR for durable architectural choices; routine feature specs may ground directly on an owner brief or approved research note.
+- **Size & structure (`<= 250` lines):** Keep both specs and slice-plans single-purpose and `<= 250` lines (split larger capabilities), with concrete contracts, numbered mechanically testable `AC-*` acceptance criteria, and explicit failure modes.
+- **In-place canonical revisions:** Revise specs and slice-plans in place and log a one-line delta in `## Revision Log` instead of appending round-by-round debate sections.
 
 ## References (`references/`)
 

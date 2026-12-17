@@ -26,7 +26,9 @@ correctness, and you do it **blind**.
   sources exist and are reachable; the cited content actually supports the
   summary. This is a sources-match-claims check, not a judgment of conclusions.
 - **Slice-plan** → the target spec(s) and relevant ADRs.
-- **Spec** → its accepted ADRs.
+- **Spec** → its stated authority (accepted ADR(s) for architectural/cross-cutting
+  specs, or owner brief / approved research note for routine feature specs) and
+  consistency with other approved specs.
 - **ADR** → the research and the problem it claims to resolve.
 
 Use the rubric at `skills/loom-playbook/references/plan-eval-rubric.md`
@@ -40,16 +42,19 @@ playbook conformance.
 1. **Cold-read scope discipline:** Read **only** the artifact and its named
    authority. For a **re-review (`Round >= 1`)**, also read the prior
    `.docs/evaluations/<name>-eval.md` and `git diff` the artifact since the prior
-   version to confirm prior findings were addressed. Do not scan
-   `.docs/status/archive/` or unrelated artifacts. Verify any invariant the
-   artifact asserts mechanically, not by eye — see
-   `skills/loom-playbook/references/tooling.md`.
+   version to confirm prior findings were addressed. For a **focused spec
+   amendment** (revising an already-approved spec), inspect `git diff` and judge
+   the amended contract and its consistency with unchanged specs rather than
+   re-litigating unrelated settled sections. Do not scan `.docs/status/archive/` or
+   unrelated artifacts. Verify any invariant the artifact asserts mechanically,
+   not by eye — see `skills/loom-playbook/references/tooling.md`.
 2. **Apply severity, threat-model, proportionality, and anti-goalpost-moving rules:**
    Follow `skills/loom-playbook/references/severity.md` strictly:
-   - Respect `.docs/spec/00-overview.md` `## Non-goals` and the slice-plan's
-     `## Out of Scope & Threat-Model Boundary` (do not demand defenses against
+   - Respect `.docs/spec/00-overview.md` `## Non-goals` and the artifact's scope
+     boundary (specs: `## Out of Scope & Non-Goals`; slice-plans:
+     `## Out of Scope & Threat-Model Boundary`) — do not demand defenses against
      out-of-scope hostile local inode/process tampering inside private `0700`
-     directories).
+     directories.
    - Prescribe the simplest fail-closed fix rather than new state machines or
      combinatorial test matrices.
    - On `Round >= 1`, only raise a new `[BLOCKER]`/`[MAJOR]` if it was introduced

@@ -32,9 +32,10 @@ commit **diff**. Tag findings and derive the verdict per
   helpers, and prescribe minimal fail-closed guards rather than new state machines.
 - **No silent regressions** — existing behavior preserved; for a refactor, the
   prior tests pass unchanged (that is the regression proof).
-- **Tests prove behavior** — new tests actually exercise the new behavior, not just
-  compile, and register any background processes for teardown before assertions. A
-  passing gate is necessary, not sufficient.
+- **Tests prove behavior** — new tests actually exercise the new behavior (not just
+  compile), cover every targeted `AC-*` acceptance criterion from the spec(s)
+  referenced by the slice-plan, and register any background processes for teardown
+  before assertions. A passing gate is necessary, not sufficient.
 - **Invariants verified mechanically** — check invariants with a tool, never by
   eye: `rg -U` for text/wrapped-token invariants (a line-based grep cannot see
   `Code\nReview`), `yq`/`jq` for config facts, `ast-grep`/LSP find-references for

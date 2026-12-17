@@ -22,12 +22,25 @@ Tag findings and derive the verdict per [`severity.md`](severity.md)
 
 ## Specs
 
-- **Authority** — traces to accepted ADR(s).
-- **Sufficient detail** — data shapes, interfaces, control flow, invariants are
-  concrete enough to plan slices from.
-- **Internally consistent** — no contradictions with itself or other approved
-  specs.
-- **Scoped** — "out of scope" is explicit; it's intended design, not a status log.
+- **Authority** — traces to accepted ADR(s) for architectural/cross-cutting
+  specs, or an explicit owner brief / approved research note for routine feature
+  specs (noting stricter repo-local validators where applicable).
+- **Testable contracts & acceptance criteria** — concrete
+  `## Contracts & Interfaces` (inputs/outputs, flags, schemas, exit codes, data
+  shapes, state transitions), numbered mechanically testable
+  `## Invariants & Acceptance Criteria` (`AC-1`, `AC-2`, …), and explicit
+  `## Edge Cases & Failure Modes`.
+- **Size & split discipline** — stays concise (target `<= 250` lines per spec;
+  flag multi-subsystem specs that should be split).
+- **In-place canonical structure & amendment discipline** — on revision or
+  amendment, updates the spec body **in place** with a concise `## Revision Log`
+  entry rather than appending competing round/amendment narrative sections; on
+  focused amendments of an already-approved spec, evaluate the diff and
+  consistency with unchanged sections without re-litigating settled design.
+- **Internally consistent & scoped** — no contradictions with itself or other
+  approved specs; explicit `## Out of Scope & Non-Goals` aligned with
+  [`00-overview.md`](../../../../../.docs/spec/00-overview.md) `## Non-goals`;
+  intended design, not a status log.
 
 ## Slice-plans
 
@@ -51,7 +64,8 @@ Tag findings and derive the verdict per [`severity.md`](severity.md)
   private `0700` directory, and keep required test coverage proportional to the
   slice's LOC budget.
 - **Verification named** — the gate, fast targeted developer check command(s), and
-  the tests that prove behavior / guard regressions are stated.
+  the tests that prove behavior / guard regressions are stated, mapping new tests
+  to the target spec's numbered `AC-*` acceptance criteria where defined.
 - **Invariants verified mechanically** — any invariant the plan asserts (e.g.
   "no bare `/loom`", a config key's value, a symbol's callers) must be checkable
   with a tool, not by eye: `rg -U` for text/wrapped-token invariants, `yq`/`jq`
