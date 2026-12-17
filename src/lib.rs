@@ -2,6 +2,8 @@ pub mod doctor;
 pub mod hooks;
 pub mod host_hc;
 pub mod host_orca;
+pub mod land;
+pub mod launch_role;
 pub mod profile;
 pub mod resolve_helper;
 pub mod run;

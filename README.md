@@ -25,7 +25,7 @@ A thin orchestrator (or the deterministic `loom run` CLI) selects the workflow p
 ### Prerequisites & Supported Platforms
 
 - **OS:** macOS 14+ on Apple silicon (`arm64`) for `v0.2.0` and `v0.3.0`. Ubuntu 22.04/24.04 x86-64 moves to `v0.4.0` (M10); macOS Intel, Native Windows, PowerShell, Git Bash/MSYS2, Cygwin, and WSL are unsupported.
-- **Runtime tools:** Native Rust binary ([`Cargo.toml`](Cargo.toml)) for `loom` (`doctor`, `run`, `profile`, `verify-identity`, `resolve-helper`); **Bash 3.2+**, **Git 2.34+**, and **jq 1.6+** for remaining shell helpers; **Node.js 22+** for repository validation (`scripts/validate-repository.mjs`).
+- **Runtime tools:** Native Rust binary ([`Cargo.toml`](Cargo.toml)) for `loom` (`doctor`, `run`, `profile`, `verify-identity`, `resolve-helper`, `hook`, `land`, `launch-role`, `host-hc`, `host-orca`); **Bash 3.2+**, **Git 2.34+**, and **jq 1.6+** for remaining shell helpers; **Node.js 22+** for repository validation (`scripts/validate-repository.mjs`).
 - **Clients & hosts:** Claude Code `>= 2.1.216`, Codex CLI `>= 0.144.6`, Antigravity CLI `>= 1.4.12`, plus hosts Orca `>= 1.4.250` and Herdr (`hc`) `>= 0.1.16` ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)). Newer client versions require release evidence per [spec 10](.docs/spec/10-packaging.md).
 - **Plugin dependencies:** none (zero external plugin dependencies).
 
@@ -249,7 +249,7 @@ loom/                                    # this repo = loom core + client bindin
 ├── .agents/                             # Codex catalog and Antigravity client skills
 │   ├── plugins/marketplace.json
 │   └── skills/                          # Antigravity thin skill adapters
-├── Cargo.toml / src/                    # native Rust CLI (`loom`: doctor, run, profile, verify-identity, resolve-helper)
+├── Cargo.toml / src/                    # native Rust CLI (`loom`: doctor, run, profile, verify-identity, resolve-helper, hooks, land, launch-role, host-*)
 ├── plugins/loom/                        # shippable plugin & CLI helpers
 │   ├── .claude-plugin/plugin.json
 │   ├── .codex-plugin/plugin.json
@@ -264,15 +264,15 @@ loom/                                    # this repo = loom core + client bindin
 │   │   ├── loom-profile                 # shim -> Rust `loom profile`
 │   │   ├── loom-decide                  # optional SystemOne / Jev state skeletons & gates
 │   │   ├── loom-coord                   # multi-session git-CAS lock & claim coordination
-│   │   ├── loom-land                    # remote-first squash/granular landing helper
+│   │   ├── loom-land                    # shim -> Rust `loom land`
 │   │   ├── loom-review                  # local 3-finder review protocol runner
 │   │   ├── loom-eval-workspace          # sanitized evaluation workspace & gate-rerun helper
-│   │   ├── loom-launch-role             # cross-family compatibility-matrix role launcher
+│   │   ├── loom-launch-role             # shim -> Rust `loom launch-role`
 │   │   ├── loom-resolve-helper          # shim -> Rust `loom resolve-helper`
 │   │   ├── loom-verify-identity         # shim -> Rust `loom verify-identity`
-│   │   ├── loom-host-hc                 # Herdr host observation & cleanup helper
-│   │   └── loom-host-orca               # Orca host observation & cleanup helper
-│   ├── hooks/                           # git-identity-guard.sh, role-governance-guard.sh, precompact-write-ahead-backstop.sh
+│   │   ├── loom-host-hc                 # shim -> Rust `loom host-hc`
+│   │   └── loom-host-orca               # shim -> Rust `loom host-orca`
+│   ├── hooks/                           # thin shims -> Rust `loom hook` (identity, role-governance, precompact)
 │   ├── schemas/                         # JSON Schemas for manifests, reviews, launches, evidence
 │   └── skills/                          # canonical workflow skills & loom-playbook/
 ├── scripts/check                        # pinned local gate (1024 Bats tests snapshot)
