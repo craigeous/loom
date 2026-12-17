@@ -59,12 +59,12 @@ Current milestone: M10
   for Herdr and its new native application: client adapter contracts, root bindings, role launch
   mappings, event hooks, and integration verification). All three slices landed (offline fixture verification only); live Herdr and native-app execution evidence is separate owner-run work and remains outstanding.
 - [ ] **M10 — Ergonomics, Automation & Cross-Platform Conformance** (in progress):
-  - Completed on `main` (2026-12-16): Codex identical-root hook shim & non-Loom hook scoping, SemVer helper resolution, ADR 0028 single-commit squash-on-land default in `loom-land`, differentiated `light` fast lane in `loom-profile`/`loom-eval-workspace`, deterministic `loom run` Node.js CLI + `loom decide` wiring (`ba0bd1c`), and unified human/agent documentation refresh.
-  - Remaining: local macOS plugin refresh + `$PATH` install guide verification; built-in CLI worker adapters (`claude`/`codex`/`agy`) for `loom run --execute`; additional stack gate templates (TS/Node, Python, Go); multi-harness paired workflow benchmarks (ADR 0028, Spec 04); self-hosting marketplace automation (ADR 0006); and multi-platform Linux / Ubuntu CI runner verification (ADR 0019).
+  - Completed on `main` (2026-12-16): Codex identical-root hook shim & non-Loom hook scoping, SemVer helper resolution, ADR 0028 single-commit squash-on-land default in `loom-land`, differentiated `light` fast lane in `loom-profile`/`loom-eval-workspace`, 4-phase native Rust migration (`c40e73b`..`c6b20ad`, ADR 0035, zero Node.js runtime dependency), Tier 3 Orca & Herdr (`hc`) host-aware execution + built-in `claude`/`codex`/`agy` worker adapters in `loom run --execute` (`fc80e57`, ADR 0036), and unified human/agent documentation refresh.
+  - Remaining: local macOS plugin cache refresh; live Tier 3 Orca/`hc` dogfooding; closing remaining `loom run` autopilot seams (`loom-eval-workspace`, 3-finder `loom-review`, `finalize`); additional verified stack gate templates (Go, Node/TS, Python); macOS `v0.4.0` release; multi-harness paired workflow benchmarks (ADR 0028, Spec 04); self-hosting marketplace automation (ADR 0006); and deferred Linux / Ubuntu CI runner verification (ADR 0019).
 
-## Next: Built-In `loom run` Worker Adapters, Stack Gates & Linux CI
+## Next: Local Cache Refresh, Live Tier 3 Dogfooding, `loom run` Autopilot & `v0.4.0`
 
-All `v0.3.0` M9 deliverables and initial M10 macOS daily-ergonomics upgrades (`ba0bd1c` + docs refresh) are on `main`. Immediate practical priorities on macOS are refreshing local Claude/Codex plugin installs, wiring direct `claude`/`codex`/`agy` execution adapters into `loom run --execute`, and adding common stack gates, before tackling multi-harness benchmarks and deferred Linux conformance.
+All `v0.3.0` M9 deliverables, the 4-phase Rust migration (`c6b20ad`), and Tier 3 Orca/Herdr host awareness (`fc80e57`) are on `main`. Immediate practical priorities on macOS are refreshing local Claude/Codex plugin caches, running a live Tier 3 dogfood pass on real Orca/`hc`, closing the remaining `loom run --execute` autopilot seams, adding verified Go/Node/Python stack gates, and cutting the macOS `v0.4.0` release, keeping Linux conformance deferred.
 
 M0 is authoritative at settled remote result `51b249e`. The program-amendment
 checkbox is prospective until its configured remote target and protected transition
