@@ -1,5 +1,3 @@
-use std::process::{Command, Stdio};
-
 fn usage() -> i32 {
     eprintln!("usage: loom doctor [--json]");
     eprintln!("       loom run [options]");
@@ -20,28 +18,6 @@ fn usage() -> i32 {
     eprintln!("       loom host-orca <launch|status|wait|read|events|end> ...");
     eprintln!("       loom decide <subcommand> [args...]");
     2
-}
-
-fn dispatch_decide(args: &[String]) -> i32 {
-    let bash = std::env::var("LOOM_TEST_BASH")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "/bin/bash".to_string());
-    let helper = loom::util::plugin_bin_dir().join("loom-decide");
-    match Command::new(bash)
-        .arg(&helper)
-        .args(args)
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-    {
-        Ok(s) => s.code().unwrap_or(2),
-        Err(e) => {
-            eprintln!("loom: failed to invoke {}: {e}", helper.display());
-            2
-        }
-    }
 }
 
 fn main() {
@@ -65,7 +41,7 @@ fn main() {
         "hook" => loom::hooks::main(rest),
         "host-hc" => loom::host_hc::main(rest),
         "host-orca" => loom::host_orca::main(rest),
-        "decide" => dispatch_decide(rest),
+        "decide" => loom::decide::main(rest),
         _ => usage(),
     };
     std::process::exit(code);

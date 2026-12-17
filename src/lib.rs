@@ -1,4 +1,5 @@
 pub mod coord;
+pub mod decide;
 pub mod doctor;
 pub mod eval_workspace;
 pub mod hooks;

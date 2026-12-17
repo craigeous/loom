@@ -824,12 +824,7 @@ fn compute_next_decision(
     }
 }
 
-fn run_decide_checks(
-    bin_dir: &Path,
-    repo_ctx: &RepoContext,
-    decision: &Value,
-    opts: &RunOpts,
-) -> Value {
+fn run_decide_checks(repo_ctx: &RepoContext, decision: &Value, opts: &RunOpts) -> Value {
     let env_val = std::env::var("LOOM_SYSTEMONE_ENABLED")
         .unwrap_or_default()
         .to_ascii_lowercase();
@@ -854,7 +849,7 @@ fn run_decide_checks(
             repo_ctx.attempts_path.display().to_string(),
         ];
         args.extend(req_args.iter().map(|s| s.to_string()));
-        let lh = run_sibling_helper(bin_dir, "loom-decide", &args);
+        let lh = crate::decide::run_capture(&args);
         let parsed: Value = serde_json::from_str(&lh.stdout).unwrap_or_else(
             |_| json!({"status": if lh.code == 0 { "pass" } else { "fail" }, "stderr": lh.stderr}),
         );
@@ -898,7 +893,7 @@ fn run_decide_checks(
             state_doc.display().to_string(),
         ];
         args.extend(req_args.iter().map(|s| s.to_string()));
-        let rr = run_sibling_helper(bin_dir, "loom-decide", &args);
+        let rr = crate::decide::run_capture(&args);
         let parsed: Value = serde_json::from_str(&rr.stdout).unwrap_or_else(
             |_| json!({"status": if rr.code == 0 { "pass" } else { "fail" }, "stderr": rr.stderr}),
         );
@@ -1127,7 +1122,7 @@ pub fn main(args: &[String]) -> i32 {
             &opts,
             base_sha.as_deref(),
         );
-        let decide = run_decide_checks(&bin_dir, &fresh, &decision, &opts);
+        let decide = run_decide_checks(&fresh, &decision, &opts);
 
         let now_iso = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let effective_risk = opts.risk.as_deref().or_else(|| {
