@@ -297,10 +297,10 @@ teardown() {
 }
 
 # ---------------------------------------------------------------------------
-# T9 — jq absent: fails closed (no grep/sed fallback exists any more)
+# T9 — jq absent: native Rust backstop still blocks stalled manual compaction
 # ---------------------------------------------------------------------------
 
-@test "T9 jq absent -> fails closed (root validation cannot succeed without jq)" {
+@test "T9 jq absent -> native Rust hook still validates JSON and blocks stalled manual compaction" {
     make_repo
     write_marker s9 "$DOCS_SHA"
     stub="$(mktemp -d)"
@@ -430,13 +430,16 @@ teardown() {
     [ -z "$(find "$(session_dir s12b)" -name '.tmp.*')" ]
 }
 
-@test "T12b log helper strips control characters" {
-    dir="$(mktemp -d)"
-    eval "$(sed -n '/^_loom_mktemp()/,/^}/p;/^_loom_append_bounded_log()/,/^}/p' "$HOOK")"
-    export LOOM_PRECOMPACT_LOG_CAP=5
-    _loom_append_bounded_log "$dir/log" "$(printf 'a\033[31m\001b\177c\td')"
-    [ "$(cat "$dir/log")" = "$(printf 'a[31mbc\td')" ]
-    rm -rf "$dir"
+@test "T12b auto no-progress log contains no non-tab ASCII control bytes and honors cap" {
+    make_repo
+    write_marker s12b "$DOCS_SHA"
+    LOG="$(session_dir s12b)/log"
+    for _ in 1 2 3 4 5 6; do
+        run env CLAUDE_PLUGIN_ROOT="$REAL_ROOT" LOOM_PRECOMPACT_LOG_CAP=5 "$LOOM_TEST_BASH" "$HOOK" <<<"$(mk_json auto s12b)"
+        [ "$status" -eq 0 ]
+    done
+    [ "$(wc -l <"$LOG" | tr -d ' ')" -eq 5 ]
+    ! LC_ALL=C grep -q $'[\001-\010\013-\037\177]' "$LOG"
 }
 
 @test "T12b invalid or leading-zero LOOM_PRECOMPACT_LOG_CAP falls back to 200" {

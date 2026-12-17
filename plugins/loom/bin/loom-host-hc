@@ -1,175 +1,118 @@
-#!/bin/bash
-# loom-host-hc — observation, lifecycle, and cleanup host adapter for Herdr (hc)
-# Bash 3.2 compatible.
-
+#!/usr/bin/env bash
+# loom-host-hc — shim delegating to the native Rust `loom host-hc` subcommand.
 set -u
 
-LOOM_HC_BIN="${LOOM_HC_BIN:-hc}"
-
-_fail() {
-    printf 'loom-host-hc: %s\n' "$1" >&2
-    exit 2
-}
-
-_usage() {
-    printf 'usage: loom-host-hc <launch|status|wait|events|end> ...\n' >&2
-    exit 1
-}
-
-_validate_name() {
-    local name="${1:-}"
-    if [ -z "$name" ]; then
-        return 1
-    fi
-    case "$name" in
-    *$'\n'* | *$'\r'* | -*) return 1 ;;
+_self_dir() {
+    local src="${BASH_SOURCE[0]}" dir link i=0
+    while [ -L "$src" ] && [ "$i" -lt 40 ]; do
+        i=$((i + 1))
+        case "$src" in
+        */*) dir="${src%/*}" ;;
+        *) dir="." ;;
+        esac
+        [ -n "$dir" ] || dir="/"
+        dir=$(CDPATH='' cd -- "$dir" && pwd -P) || return 1
+        link=$(readlink -- "$src") || return 1
+        case "$link" in
+        /*) src="$link" ;;
+        *) src="$dir/$link" ;;
+        esac
+    done
+    case "$src" in
+    */*) dir="${src%/*}" ;;
+    *) dir="." ;;
     esac
-    if [ "${#name}" -lt 1 ] || [ "${#name}" -gt 32 ]; then
-        return 1
-    fi
-    if printf '%s' "$name" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,31}$'; then
+    [ -n "$dir" ] || dir="/"
+    CDPATH='' cd -- "$dir" && pwd -P
+}
+
+_canon_file() {
+    local p="$1" dir base link i=0
+    case "$p" in
+    */*)
+        dir="${p%/*}"
+        base="${p##*/}"
+        ;;
+    *)
+        dir="."
+        base="$p"
+        ;;
+    esac
+    [ -n "$dir" ] || dir="/"
+    dir=$(CDPATH='' cd -- "$dir" && pwd -P) || return 1
+    p="$dir/$base"
+    while [ -L "$p" ] && [ "$i" -lt 40 ]; do
+        i=$((i + 1))
+        link=$(readlink -- "$p") || return 1
+        case "$link" in
+        /*) p="$link" ;;
+        *) p="${p%/*}/$link" ;;
+        esac
+        dir=$(CDPATH='' cd -- "${p%/*}" && pwd -P) || return 1
+        p="$dir/${p##*/}"
+    done
+    [ -f "$p" ] && [ -x "$p" ] || return 1
+    printf '%s\n' "$p"
+}
+
+_find_loom() {
+    local shim_dir="$1" cand canon cdir rest entry magic
+    for cand in \
+        "${LOOM_BIN:-}" \
+        "$shim_dir/../../../target/release/loom" \
+        "$shim_dir/../../../target/debug/loom" \
+        "${HOME:-}/.local/bin/loom" \
+        "${HOME:-}/.cargo/bin/loom"; do
+        [ -n "$cand" ] && [ -x "$cand" ] || continue
+        canon=$(_canon_file "$cand" 2>/dev/null) || continue
+        cdir="${canon%/*}"
+        [ -n "$cdir" ] || cdir="/"
+        [ "$cdir" = "$shim_dir" ] && continue
+        magic=""
+        IFS= read -r -n 2 magic <"$canon" 2>/dev/null || true
+        case "$magic" in
+        '#!'*) continue ;;
+        esac
+        printf '%s\n' "$canon"
         return 0
-    fi
+    done
+    rest="${PATH:-}"
+    while [ -n "$rest" ]; do
+        case "$rest" in
+        *:*)
+            entry="${rest%%:*}"
+            rest="${rest#*:}"
+            ;;
+        *)
+            entry="$rest"
+            rest=""
+            ;;
+        esac
+        [ -n "$entry" ] || entry="."
+        cand="$entry/loom"
+        [ -x "$cand" ] || continue
+        canon=$(_canon_file "$cand" 2>/dev/null) || continue
+        cdir="${canon%/*}"
+        [ -n "$cdir" ] || cdir="/"
+        [ "$cdir" = "$shim_dir" ] && continue
+        magic=""
+        IFS= read -r -n 2 magic <"$canon" 2>/dev/null || true
+        case "$magic" in
+        '#!'*) continue ;;
+        esac
+        printf '%s\n' "$canon"
+        return 0
+    done
     return 1
 }
 
-[ "$#" -ge 1 ] || _usage
-
-cmd="$1"
-shift
-
-case "$cmd" in
-launch)
-    printf 'unsupported: role launch on hc requires the owner-recorded probes (ADR 0031 section 6)\n' >&2
+_dir=$(_self_dir) || {
+    printf 'loom-host-hc: cannot resolve plugin bin directory\n' >&2
     exit 2
-    ;;
-status)
-    [ "$#" -eq 1 ] || _usage
-    name="$1"
-    _validate_name "$name" || _fail "invalid terminal name: '$name'"
-    raw_out=""
-    set +e
-    raw_out=$("$LOOM_HC_BIN" get "$name" --json 2>/dev/null)
-    status_rc=$?
-    set -e
-    if [ "$status_rc" -eq 3 ]; then
-        printf 'not_found\n'
-        exit 2
-    elif [ "$status_rc" -ne 0 ]; then
-        _fail "hc get exited with status $status_rc"
-    fi
-    printf '%s\n' "$raw_out" | jq -c '{
-            name: (if has("name") then .name else null end),
-            state: (if has("state") then .state else null end),
-            status: (if has("status") then .status else null end),
-            reported: (if has("reported") then .reported else null end),
-            exitCode: (if has("exit_code") then .exit_code else null end)
-        }' || _fail "failed to parse hc get JSON"
-    exit 0
-    ;;
-wait)
-    [ "$#" -ge 1 ] || _usage
-    name="$1"
-    shift
-    _validate_name "$name" || _fail "invalid terminal name: '$name'"
-    timeout=""
-    while [ "$#" -gt 0 ]; do
-        case "$1" in
-        --timeout)
-            [ "$#" -ge 2 ] || _usage
-            timeout="$2"
-            shift 2
-            ;;
-        --timeout=*)
-            timeout="${1#--timeout=}"
-            shift
-            ;;
-        *)
-            _usage
-            ;;
-        esac
-    done
-    if [ -z "$timeout" ]; then
-        _usage
-    fi
-    if ! printf '%s' "$timeout" | grep -Eq '^[1-9][0-9]*$'; then
-        _usage
-    fi
-    if [ "${#timeout}" -gt 4 ] || [ "$timeout" -lt 1 ] || [ "$timeout" -gt 3600 ]; then
-        _usage
-    fi
-    set +e
-    "$LOOM_HC_BIN" wait "$name" --timeout "$timeout" >/dev/null 2>&1
-    wait_rc=$?
-    set -e
-    if [ "$wait_rc" -eq 0 ]; then
-        printf 'returned: read the committed artifact\n'
-        exit 0
-    else
-        printf 'degraded: wait did not return (hc exit %d); not completion\n' "$wait_rc"
-        exit 4
-    fi
-    ;;
-events)
-    [ "$#" -ge 1 ] || _usage
-    name="$1"
-    shift
-    _validate_name "$name" || _fail "invalid terminal name: '$name'"
-    lines=500
-    while [ "$#" -gt 0 ]; do
-        case "$1" in
-        --lines)
-            [ "$#" -ge 2 ] || _usage
-            lines="$2"
-            shift 2
-            ;;
-        --lines=*)
-            lines="${1#--lines=}"
-            shift
-            ;;
-        *)
-            _usage
-            ;;
-        esac
-    done
-    if ! printf '%s' "$lines" | grep -Eq '^[1-9][0-9]*$'; then
-        _usage
-    fi
-    if [ "${#lines}" -gt 3 ] || [ "$lines" -lt 1 ] || [ "$lines" -gt 500 ]; then
-        _usage
-    fi
-    "$LOOM_HC_BIN" events --terminal "$name" 2>/dev/null | head -n "$lines"
-    exit 0
-    ;;
-end)
-    [ "$#" -eq 1 ] || _usage
-    name="$1"
-    _validate_name "$name" || _fail "invalid terminal name: '$name'"
-    set +e
-    "$LOOM_HC_BIN" kill "$name" >/dev/null 2>&1
-    kill_rc=$?
-    set -e
-    if [ "$kill_rc" -ne 0 ] && [ "$kill_rc" -ne 11 ]; then
-        _fail "hc kill exited with status $kill_rc"
-    fi
-    set +e
-    "$LOOM_HC_BIN" rm "$name" >/dev/null 2>&1
-    rm_rc=$?
-    set -e
-    if [ "$rm_rc" -ne 0 ]; then
-        _fail "hc rm exited with status $rm_rc"
-    fi
-    set +e
-    "$LOOM_HC_BIN" get "$name" --json >/dev/null 2>&1
-    get_rc=$?
-    set -e
-    if [ "$get_rc" -eq 3 ]; then
-        exit 0
-    else
-        _fail "hc get after rm did not return exit 3 (got $get_rc)"
-    fi
-    ;;
-*)
-    _usage
-    ;;
-esac
+}
+_bin=$(_find_loom "$_dir") || {
+    printf 'loom-host-hc: Rust binary not found; install with: cargo install --path . --root ~/.local --force\n' >&2
+    exit 2
+}
+export LOOM_SHIM_DIR="$_dir"
+exec "$_bin" host-hc "$@"

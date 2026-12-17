@@ -6,6 +6,11 @@ fn usage() -> i32 {
     eprintln!("       loom profile <resolve|policy|check-light> ...");
     eprintln!("       loom verify-identity <baseline-sha|unborn>");
     eprintln!("       loom resolve-helper <claude|codex|antigravity> ...");
+    eprintln!(
+        "       loom hook <git-identity-guard|role-governance-guard|precompact-write-ahead-backstop>"
+    );
+    eprintln!("       loom host-hc <launch|status|wait|events|end> ...");
+    eprintln!("       loom host-orca <launch|status|wait|read|events|end> ...");
     eprintln!("       loom decide <subcommand> [args...]");
     2
 }
@@ -45,6 +50,9 @@ fn main() {
         "profile" => loom::profile::main(rest),
         "verify-identity" => loom::verify_identity::main(rest),
         "resolve-helper" => loom::resolve_helper::main(rest),
+        "hook" => loom::hooks::main(rest),
+        "host-hc" => loom::host_hc::main(rest),
+        "host-orca" => loom::host_orca::main(rest),
         "decide" => dispatch_decide(rest),
         _ => usage(),
     };

@@ -1,4 +1,7 @@
 pub mod doctor;
+pub mod hooks;
+pub mod host_hc;
+pub mod host_orca;
 pub mod profile;
 pub mod resolve_helper;
 pub mod run;

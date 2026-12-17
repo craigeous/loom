@@ -406,7 +406,7 @@ guard_codex() {
     [ "$status" -eq 2 ]
 }
 
-@test "jq absent: fails closed (no grep/sed fallback exists for root/JSON validation)" {
+@test "jq absent: native Rust guard validates root and JSON without jq on PATH" {
     stub="$(mktemp -d)"
     for t in cat sed tr wc grep dirname mv mkdir cd pwd; do
         for d in /usr/bin /bin; do
@@ -417,6 +417,9 @@ guard_codex() {
         done
     done
     run env PATH="$stub" CLAUDE_PLUGIN_ROOT="$REAL_ROOT" "$LOOM_TEST_BASH" "$GUARD" <<<'{"tool_input":{"command":"git commit -m ok"}}'
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    run env PATH="$stub" CLAUDE_PLUGIN_ROOT="$REAL_ROOT" "$LOOM_TEST_BASH" "$GUARD" <<<'{"tool_input":{"command":"git commit --author='\''x <x@y>'\'' -m ok"}}'
     rm -rf "$stub"
     [ "$status" -eq 2 ]
 }
