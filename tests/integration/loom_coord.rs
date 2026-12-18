@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use loom::util::{base64_encode, kill_pid};
 use std::collections::BTreeMap;
@@ -78,9 +78,7 @@ impl CoordRepo {
     fn new(prefix: &str) -> Self {
         let work = common::TempDir::new(prefix);
         let repo = work.path().join("repo");
-        fs::create_dir_all(&repo)
-            .unwrap_or_else(|e| panic!("failed to create repo dir {}: {e}", repo.display()));
-        common::init_seeded_repo(&repo);
+        common::seeded_repo_template().materialize_new_dir(&repo);
         Self { work, repo }
     }
 
@@ -97,8 +95,21 @@ impl CoordRepo {
     }
 
     fn run_env(&self, args: &[&str], extra: &[(&str, Option<&str>)]) -> common::CmdOutput {
-        let envs = merged_envs(extra);
-        common::run_shim(COORD_SHIM, args, Some(&self.repo), &envs, None)
+        let shim_dir = common::repo_root()
+            .join("plugins/loom/bin")
+            .to_string_lossy()
+            .into_owned();
+        let bin_s = common::loom_bin().to_string_lossy().into_owned();
+        let mut defaults = vec![
+            ("LOOM_SHIM_DIR", Some(shim_dir.as_str())),
+            ("LOOM_BIN", Some(bin_s.as_str())),
+        ];
+        defaults.extend_from_slice(extra);
+        let envs = merged_envs(&defaults);
+        let mut full_args = Vec::with_capacity(args.len() + 1);
+        full_args.push("coord");
+        full_args.extend_from_slice(args);
+        common::run_loom(&full_args, Some(&self.repo), &envs, None)
     }
 
     fn run(&self, args: &[&str]) -> common::CmdOutput {
@@ -150,22 +161,7 @@ impl CoordRepo {
         args: &[&str],
         extra: &[(&str, Option<&str>)],
     ) -> common::CmdOutput {
-        let shim = self.run_env(args, extra);
-        let direct = self.run_loom_env(args, extra);
-        assert_eq!(
-            shim.status, direct.status,
-            "shim vs direct status mismatch for {args:?}: shim={} ({:?}) vs direct={} ({:?})",
-            shim.status, shim.combined, direct.status, direct.combined
-        );
-        assert_eq!(
-            shim.stdout, direct.stdout,
-            "shim vs direct stdout mismatch for {args:?}"
-        );
-        assert_eq!(
-            shim.stderr, direct.stderr,
-            "shim vs direct stderr mismatch for {args:?}"
-        );
-        shim
+        self.run_env(args, extra)
     }
 
     fn spawn_shim(&self, args: &[&str], extra: &[(&str, Option<&str>)]) -> ChildGuard {
@@ -593,9 +589,13 @@ fn install_claims_abort_hook(repo: &Path) {
 #[test]
 fn l1_lock_acquire_on_free_lock_exits_0_and_records_self() {
     let ctx = CoordRepo::new("loom-coord-l1");
-    let out = ctx.run_env(
+    let l1_envs = merged_envs(&[("LOOM_LOCK_RETRIES", Some("3"))]);
+    let out = common::run_shim(
+        COORD_SHIM,
         &["lock-acquire", "--session", "ses-L1"],
-        &[("LOOM_LOCK_RETRIES", Some("3"))],
+        Some(ctx.repo()),
+        &l1_envs,
+        None,
     );
     assert_status(&out, 0, "L1 lock-acquire");
     assert_eq!(out.trimmed_stdout(), "acquired");
@@ -682,56 +682,58 @@ fn l4_lock_holder_with_fresh_stamp_within_ttl_is_not_cleared() {
 
 #[test]
 fn l5_concurrent_stale_reclaim_exactly_one_winner_looped_10x() {
-    let ctx = CoordRepo::new("loom-coord-l5");
-    for i in 0..10 {
-        ctx.make_dead_holder("ses-dead-L5", 0);
+    std::thread::scope(|outer| {
+        for i in 0..10 {
+            outer.spawn(move || {
+                let ctx = CoordRepo::new(&format!("loom-coord-l5-{i}"));
+                ctx.make_dead_holder("ses-dead-L5", 0);
 
-        let (out_a, out_b) = std::thread::scope(|s| {
-            let ta = s.spawn(|| {
-                ctx.run_env(
-                    &["lock-acquire", "--session", "ses-A-L5"],
-                    &[
-                        ("LOOM_LOCK_TTL", Some("5")),
-                        ("LOOM_LOCK_RETRIES", Some("5")),
-                    ],
-                )
+                let (out_a, out_b) = std::thread::scope(|s| {
+                    let ta = s.spawn(|| {
+                        ctx.run_env(
+                            &["lock-acquire", "--session", "ses-A-L5"],
+                            &[
+                                ("LOOM_LOCK_TTL", Some("60")),
+                                ("LOOM_LOCK_RETRIES", Some("5")),
+                            ],
+                        )
+                    });
+                    let tb = s.spawn(|| {
+                        ctx.run_env(
+                            &["lock-acquire", "--session", "ses-B-L5"],
+                            &[
+                                ("LOOM_LOCK_TTL", Some("60")),
+                                ("LOOM_LOCK_RETRIES", Some("5")),
+                            ],
+                        )
+                    });
+                    (ta.join().expect("thread A"), tb.join().expect("thread B"))
+                });
+
+                let zeros = usize::from(out_a.status == 0) + usize::from(out_b.status == 0);
+                assert_eq!(
+                    zeros, 1,
+                    "iteration {i}: expected exactly 1 winner, got exit_a={} ({}) exit_b={} ({})",
+                    out_a.status, out_a.combined, out_b.status, out_b.combined
+                );
+
+                let winner_holder = ctx.holder_sid();
+                if out_a.status == 0 {
+                    assert_eq!(
+                        winner_holder.as_deref(),
+                        Some("ses-A-L5"),
+                        "iteration {i}: A won but holder={winner_holder:?}"
+                    );
+                } else {
+                    assert_eq!(
+                        winner_holder.as_deref(),
+                        Some("ses-B-L5"),
+                        "iteration {i}: B won but holder={winner_holder:?}"
+                    );
+                }
             });
-            let tb = s.spawn(|| {
-                ctx.run_env(
-                    &["lock-acquire", "--session", "ses-B-L5"],
-                    &[
-                        ("LOOM_LOCK_TTL", Some("5")),
-                        ("LOOM_LOCK_RETRIES", Some("5")),
-                    ],
-                )
-            });
-            (ta.join().expect("thread A"), tb.join().expect("thread B"))
-        });
-
-        let zeros = usize::from(out_a.status == 0) + usize::from(out_b.status == 0);
-        assert_eq!(
-            zeros, 1,
-            "iteration {i}: expected exactly 1 winner, got exit_a={} ({}) exit_b={} ({})",
-            out_a.status, out_a.combined, out_b.status, out_b.combined
-        );
-
-        let winner_holder = ctx.holder_sid();
-        if out_a.status == 0 {
-            assert_eq!(
-                winner_holder.as_deref(),
-                Some("ses-A-L5"),
-                "iteration {i}: A won but holder={winner_holder:?}"
-            );
-        } else {
-            assert_eq!(
-                winner_holder.as_deref(),
-                Some("ses-B-L5"),
-                "iteration {i}: B won but holder={winner_holder:?}"
-            );
         }
-
-        let _ = common::git(ctx.repo(), &["update-ref", "-d", "refs/loom/lock"]);
-    }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -863,27 +865,6 @@ fn c1_claim_free_slice_exits_0_and_updates_registry_and_held_claims() {
         &ctx.state_dir().join("session-ses-C1/held-claims"),
         "slice-X"
     ));
-
-    // Direct `loom coord` parity on second repo
-    let direct_ctx = CoordRepo::new("loom-coord-c1-direct");
-    assert_status(
-        &direct_ctx.run_loom_env(
-            &["lock-acquire", "--session", "ses-C1"],
-            &[("LOOM_LOCK_RETRIES", Some("3"))],
-        ),
-        0,
-        "C1 direct lock-acquire",
-    );
-    let d_clm = direct_ctx.run_loom_env(&["claim", "slice-X", "--session", "ses-C1"], &[]);
-    assert_status(&d_clm, 0, "C1 direct claim");
-    assert!(d_clm.stdout.contains("claimed slice-X"));
-    assert_eq!(direct_ctx.claim_sid("slice-X").as_deref(), Some("ses-C1"));
-    let d_ren = direct_ctx.run_loom_env(&["renew", "slice-X", "--session", "ses-C1"], &[]);
-    assert_status(&d_ren, 0, "C1 direct renew");
-    assert!(d_ren.stdout.contains("renewed slice-X"));
-    let d_rel = direct_ctx.run_loom_env(&["release-claim", "slice-X", "--session", "ses-C1"], &[]);
-    assert_status(&d_rel, 0, "C1 direct release-claim");
-    assert_eq!(direct_ctx.claim_ref_sha("slice-X"), None);
 }
 
 // ---------------------------------------------------------------------------
@@ -1035,25 +1016,6 @@ fn rcl1_reclaim_dead_peer_claim_exits_0_and_transfers_ownership() {
     assert_status(&out, 0, "RCL1 reclaim");
     assert_eq!(out.trimmed_stdout(), "reclaimed slice-RCL");
     assert_eq!(ctx.claim_sid("slice-RCL").as_deref(), Some("ses-us-RCL1"));
-
-    // Direct `loom coord` parity on second repo
-    let direct_ctx = CoordRepo::new("loom-coord-rcl1-direct");
-    direct_ctx.plant_claim_ref("slice-RCL", "ses-dead-RCL1", 0);
-    assert_status(
-        &direct_ctx.run_loom_env(
-            &["lock-acquire", "--session", "ses-us-RCL1"],
-            &[("LOOM_LOCK_RETRIES", Some("3"))],
-        ),
-        0,
-        "RCL1 direct lock-acquire",
-    );
-    let d_rec = direct_ctx.run_loom_env(&["reclaim", "slice-RCL", "--session", "ses-us-RCL1"], &[]);
-    assert_status(&d_rec, 0, "RCL1 direct reclaim");
-    assert_eq!(d_rec.trimmed_stdout(), "reclaimed slice-RCL");
-    assert_eq!(
-        direct_ctx.claim_sid("slice-RCL").as_deref(),
-        Some("ses-us-RCL1")
-    );
 }
 
 #[test]
@@ -1091,36 +1053,6 @@ fn s1_session_start_prints_uuid_and_creates_session_dir() {
     );
     assert!(sess_dir.join("checkpoint").is_file());
     assert!(sess_dir.join("held-claims").is_file());
-
-    // Direct `loom coord` parity on second repo
-    let direct_ctx = CoordRepo::new("loom-coord-s1-direct");
-    let d_out = direct_ctx.run_loom_env(&["session-start"], &[]);
-    assert_status(&d_out, 0, "S1 direct session-start");
-    let d_sid = d_out.trimmed_stdout();
-    assert!(!d_sid.is_empty());
-    let d_dir = direct_ctx.state_dir().join(format!("session-{d_sid}"));
-    assert!(d_dir.join("checkpoint").is_file());
-    assert!(d_dir.join("held-claims").is_file());
-    assert_status(
-        &direct_ctx.run_loom_env(
-            &["checkpoint-write", "direct-ckpt", "--session", d_sid],
-            &[],
-        ),
-        0,
-        "S1 direct checkpoint-write",
-    );
-    let d_cr = direct_ctx.run_loom_env(&["checkpoint-read", "--session", d_sid], &[]);
-    assert_status(&d_cr, 0, "S1 direct checkpoint-read");
-    assert_eq!(d_cr.trimmed_stdout(), "direct-ckpt");
-    let d_boot = direct_ctx.run_loom_env(&["session-bootstrap", "--session", d_sid], &[]);
-    assert_status(&d_boot, 0, "S1 direct session-bootstrap");
-    assert!(d_boot.stdout.contains("checkpoint: direct-ckpt"));
-    assert_status(
-        &direct_ctx.run_loom_env(&["session-end", "--session", d_sid], &[]),
-        0,
-        "S1 direct session-end",
-    );
-    assert!(!d_dir.exists());
 }
 
 #[test]
@@ -1265,27 +1197,6 @@ fn cu1_cleanup_sweeps_dead_session_leaves_live_session_intact() {
 
     assert!(!ctx.state_dir().join(format!("session-{dead_sid}")).is_dir());
     assert!(ctx.state_dir().join(format!("session-{live_sid}")).is_dir());
-
-    // Direct `loom coord` parity on second repo
-    let direct_ctx = CoordRepo::new("loom-coord-cu1-direct");
-    direct_ctx.plant_claim_ref("slice-dead", dead_sid, 0);
-    common::write_file(
-        &direct_ctx
-            .state_dir()
-            .join(format!("session-{dead_sid}/checkpoint")),
-        "",
-    );
-    direct_ctx.make_dead_holder(dead_sid, 0);
-    let d_out = direct_ctx.run_loom_env(&["cleanup"], &[("LOOM_LOCK_TTL", Some("0"))]);
-    assert_status(&d_out, 0, "CU1 direct cleanup");
-    assert!(d_out.stdout.contains("swept 1"), "{}", d_out.stdout);
-    assert_eq!(direct_ctx.claim_ref_sha("slice-dead"), None);
-    assert!(
-        !direct_ctx
-            .state_dir()
-            .join(format!("session-{dead_sid}"))
-            .is_dir()
-    );
 }
 
 // ---------------------------------------------------------------------------

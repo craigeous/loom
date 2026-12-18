@@ -1,10 +1,11 @@
-mod common;
+use crate::common;
 
 use common::{CmdOutput, TempDir};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const LAND_SHIM: &str = "plugins/loom/bin/loom-land";
@@ -104,7 +105,7 @@ fn json_str<'a>(val: &'a Value, key: &str) -> &'a str {
 
 fn install_update_reject_hook(bare_repo: &Path) {
     let hook = bare_repo.join("hooks/update");
-    common::write_executable(&hook, "#!/bin/sh\nexit 1\n");
+    common::write_cached_stub(&hook, "#!/bin/sh\nexit 1\n");
 }
 
 struct LandTarget<'a> {
@@ -129,9 +130,15 @@ struct LandHarness {
     locklog: Option<PathBuf>,
 }
 
+struct LandTemplate {
+    tpl: common::InMemoryTemplate,
+    remote_str: String,
+    head_sha: String,
+}
+
 impl LandHarness {
-    fn new() -> Self {
-        let work = TempDir::new("loom-land-test");
+    fn build_template() -> LandTemplate {
+        let work = TempDir::new("tpl-loom-land");
         let remote = work.path().join("remote.git");
         let repo = work.path().join("repo");
         let other = work.path().join("other");
@@ -173,7 +180,7 @@ impl LandHarness {
             sdir,
             ev_path,
             gate: "test -f feature.txt".to_string(),
-            head_sha,
+            head_sha: head_sha.clone(),
             fin: None,
             coord_stub: None,
             locklog: None,
@@ -183,7 +190,55 @@ impl LandHarness {
         h.coordr(&["lock-acquire", "--session", "s1"]);
         h.coordr(&["claim", "slice-a", "--session", "s1"]);
         h.coordr(&["lock-release", "--session", "s1"]);
-        h
+
+        let tpl = common::InMemoryTemplate::capture(h.work.path());
+        LandTemplate {
+            tpl,
+            remote_str: remote_s,
+            head_sha,
+        }
+    }
+
+    fn new() -> Self {
+        static LAND_TEMPLATE: OnceLock<LandTemplate> = OnceLock::new();
+        let lt = LAND_TEMPLATE.get_or_init(Self::build_template);
+
+        let work = TempDir::from_template("loom-land-test", &lt.tpl);
+        let remote = work.path().join("remote.git");
+        let repo = work.path().join("repo");
+        let other = work.path().join("other");
+        let sdir = repo.join(".git/loom/session-s1");
+        let ev_path = work.path().join("ev.json");
+
+        let new_remote_s = remote.to_string_lossy().into_owned();
+        for cfg_rel in ["repo/.git/config", "other/.git/config"] {
+            let cfg_path = work.path().join(cfg_rel);
+            let raw = fs::read_to_string(&cfg_path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", cfg_path.display()));
+            assert!(
+                raw.contains(&lt.remote_str),
+                "expected template remote '{}' in {}",
+                lt.remote_str,
+                cfg_path.display()
+            );
+            let updated = raw.replace(&lt.remote_str, &new_remote_s);
+            fs::write(&cfg_path, updated)
+                .unwrap_or_else(|e| panic!("failed to write {}: {e}", cfg_path.display()));
+        }
+
+        Self {
+            work,
+            remote,
+            repo,
+            other,
+            sdir,
+            ev_path,
+            gate: "test -f feature.txt".to_string(),
+            head_sha: lt.head_sha.clone(),
+            fin: None,
+            coord_stub: None,
+            locklog: None,
+        }
     }
 
     fn build_envs(&self, extra: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
@@ -223,12 +278,22 @@ impl LandHarness {
     }
 
     fn coord(&self, dir: &Path, args: &[&str]) -> CmdOutput {
-        let owned = self.build_envs(&[]);
+        let shim_dir = common::repo_root()
+            .join("plugins/loom/bin")
+            .to_string_lossy()
+            .into_owned();
+        let bin_s = common::loom_bin().to_string_lossy().into_owned();
+        let mut owned = self.build_envs(&[]);
+        owned.push(("LOOM_SHIM_DIR".to_string(), Some(shim_dir)));
+        owned.push(("LOOM_BIN".to_string(), Some(bin_s)));
         let refs: Vec<(&str, Option<&str>)> = owned
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_deref()))
             .collect();
-        common::run_shim(COORD_SHIM, args, Some(dir), &refs, None)
+        let mut full_args = Vec::with_capacity(args.len() + 1);
+        full_args.push("coord");
+        full_args.extend_from_slice(args);
+        common::run_loom(&full_args, Some(dir), &refs, None)
     }
 
     fn coord_in_must(&self, dir: &Path, args: &[&str]) -> String {
@@ -274,12 +339,25 @@ impl LandHarness {
         ];
         full.extend_from_slice(args);
 
-        let owned = self.build_envs(extra);
+        let shim_dir = common::repo_root().join("plugins/loom/bin");
+        let shim_dir_s = shim_dir.to_string_lossy().into_owned();
+        let invoked_s = shim_dir.join("loom-land").to_string_lossy().into_owned();
+        let bin_s = common::loom_bin().to_string_lossy().into_owned();
+        let mut merged_extra = vec![
+            ("LOOM_SHIM_DIR", Some(shim_dir_s.as_str())),
+            ("LOOM_INVOKED_AS", Some(invoked_s.as_str())),
+            ("LOOM_BIN", Some(bin_s.as_str())),
+        ];
+        merged_extra.extend_from_slice(extra);
+        let owned = self.build_envs(&merged_extra);
         let refs: Vec<(&str, Option<&str>)> = owned
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_deref()))
             .collect();
-        common::run_shim(LAND_SHIM, &full, None, &refs, None)
+        let mut loom_args = Vec::with_capacity(full.len() + 1);
+        loom_args.push("land");
+        loom_args.extend_from_slice(&full);
+        common::run_loom(&loom_args, None, &refs, None)
     }
 
     fn default_target(&self) -> LandTarget<'_> {
@@ -400,7 +478,7 @@ impl LandHarness {
             sh_quote(&pushes_file.to_string_lossy()),
             sh_quote(&done_file.to_string_lossy()),
         );
-        common::write_executable(&hook, &script);
+        common::write_cached_stub(&hook, &script);
     }
 
     fn pushes(&self) -> usize {
@@ -414,7 +492,7 @@ impl LandHarness {
         let fakebin = self.work.path().join("fakebin");
         fs::create_dir_all(&fakebin).expect("create fakebin");
         let fake_git = fakebin.join("git");
-        common::write_executable(&fake_git, body);
+        common::write_cached_stub(&fake_git, body);
         let orig_path = std::env::var("PATH").unwrap_or_default();
         format!("{}:{orig_path}", fakebin.display())
     }

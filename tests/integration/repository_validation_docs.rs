@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{CmdOutput, TempDir};
 use regex::Regex;
@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::OnceLock;
 
 const RELATIVE_LINK_ALLOWLIST: &str = "scripts/validation/relative-link-allowlist.txt";
 const V020_RELEASE_EVIDENCE_REL: &str = ".docs/evaluations/release-evidence/v0.2.0.json";
@@ -21,39 +22,7 @@ struct MetadataFixture {
 
 impl MetadataFixture {
     fn new() -> Self {
-        let root = TempDir::new("metadata");
-        let repo = common::repo_root();
-        let dst = root.path();
-
-        fs::create_dir_all(dst.join(".claude-plugin")).unwrap();
-        fs::create_dir_all(dst.join(".agents/plugins")).unwrap();
-        fs::create_dir_all(dst.join("plugins")).unwrap();
-        fs::create_dir_all(dst.join("scripts/validation")).unwrap();
-
-        common::copy_dir_all(&repo.join("plugins/loom"), &dst.join("plugins/loom"));
-        fs::copy(
-            repo.join(".claude-plugin/marketplace.json"),
-            dst.join(".claude-plugin/marketplace.json"),
-        )
-        .unwrap();
-        fs::copy(
-            repo.join(".agents/plugins/marketplace.json"),
-            dst.join(".agents/plugins/marketplace.json"),
-        )
-        .unwrap();
-        fs::copy(repo.join("README.md"), dst.join("README.md")).unwrap();
-        fs::copy(repo.join("LICENSE"), dst.join("LICENSE")).unwrap();
-        common::write_file(
-            &dst.join("CHANGELOG.md"),
-            "# Changelog\n\n## [0.2.0]\n\n- Fixture change.\n",
-        );
-        common::copy_dir_all(&repo.join("scripts/schemas"), &dst.join("scripts/schemas"));
-        fs::copy(
-            repo.join(RELATIVE_LINK_ALLOWLIST),
-            dst.join(RELATIVE_LINK_ALLOWLIST),
-        )
-        .unwrap();
-
+        let root = TempDir::from_template("metadata", common::metadata_root_template());
         Self { root }
     }
 
@@ -69,9 +38,9 @@ impl MetadataFixture {
     }
 
     fn validate(&self, extra_args: &[&str]) -> CmdOutput {
-        let mut args = vec!["validate", "--root", self.root_str()];
+        let mut args = vec!["--root", self.root_str()];
         args.extend_from_slice(extra_args);
-        common::run_loom(&args, None, &[], None)
+        common::run_validate_in_process(&args)
     }
 
     fn validate_shim(&self, extra_args: &[&str]) -> CmdOutput {
@@ -286,7 +255,7 @@ struct DocsFixture {
 }
 
 impl DocsFixture {
-    fn new() -> Self {
+    fn build_uncached() -> Self {
         let inner = MetadataFixture::new();
         inner.replace_regex_in_file(
             "README.md",
@@ -336,6 +305,18 @@ impl DocsFixture {
         );
         fixture.commit("initial");
         fixture
+    }
+
+    fn new() -> Self {
+        static DOCS_FIXTURE_TEMPLATE: OnceLock<common::InMemoryTemplate> = OnceLock::new();
+        let tpl = DOCS_FIXTURE_TEMPLATE.get_or_init(|| {
+            let fixture = Self::build_uncached();
+            common::InMemoryTemplate::capture(fixture.inner.path())
+        });
+        let root = TempDir::from_template("metadata", tpl);
+        Self {
+            inner: MetadataFixture { root },
+        }
     }
 
     fn inventory_plugin_links(&self) {

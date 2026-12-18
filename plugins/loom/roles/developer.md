@@ -34,7 +34,7 @@ work with the gate. You do not design — the plan and specs are your authority.
 4. **Fast targeted iteration, then one full gate:**
    - While iterating on code or tests, run fast targeted checks first (e.g.
      `shfmt -i 4 -d -ln bash <file>`, `shellcheck -s bash <file>`,
-     `cargo test --locked --test <suite>`, `scripts/validate-repository --all`;
+     `cargo test --locked <suite>::`, `scripts/validate-repository --all`;
      pass `TMPDIR=/private/tmp` when running temporary-directory or symlink tests
      so `HOME` and `TMPDIR` never overlap).
    - Once targeted checks pass, run the full gate in order (for this repo:

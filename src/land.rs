@@ -43,9 +43,14 @@ impl IdentityEnv {
     }
 }
 
+enum CoordRunner {
+    External(PathBuf),
+    SelfBin(PathBuf),
+}
+
 struct LandGuard {
     repo: PathBuf,
-    coord_bin: PathBuf,
+    coord_runner: CoordRunner,
     session: String,
     wt: PathBuf,
     br: String,
@@ -55,7 +60,7 @@ struct LandGuard {
 
 impl LandGuard {
     fn coord(&self, args: &[&str]) -> CmdResult {
-        run_coord(&self.coord_bin, &self.repo, args)
+        run_coord(&self.coord_runner, &self.repo, args)
     }
 
     fn release_lock(&mut self) {
@@ -109,12 +114,20 @@ fn message_has_ai_attribution(msg: &str) -> bool {
     msg.lines().any(|line| re.is_match(line))
 }
 
-fn run_coord(coord_bin: &Path, repo: &Path, args: &[&str]) -> CmdResult {
-    let out = Command::new(coord_bin)
-        .current_dir(repo)
-        .args(args)
-        .stdin(Stdio::null())
-        .output();
+fn run_coord(runner: &CoordRunner, repo: &Path, args: &[&str]) -> CmdResult {
+    let mut cmd = match runner {
+        CoordRunner::External(bin) => {
+            let mut c = Command::new(bin);
+            c.args(args);
+            c
+        }
+        CoordRunner::SelfBin(exe) => {
+            let mut c = Command::new(exe);
+            c.arg("coord").args(args);
+            c
+        }
+    };
+    let out = cmd.current_dir(repo).stdin(Stdio::null()).output();
     match out {
         Ok(o) => CmdResult {
             code: o.status.code().unwrap_or(1),
@@ -1216,11 +1229,14 @@ fn run_land(args: &[String]) -> LandResult<String> {
         }
     };
 
-    let coord_bin = env::var("LOOM_COORD_BIN")
+    let coord_runner = env::var("LOOM_COORD_BIN")
         .ok()
         .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| plugin_bin_dir().join("loom-coord"));
+        .map(|v| CoordRunner::External(PathBuf::from(v)))
+        .unwrap_or_else(|| match env::current_exe() {
+            Ok(exe) => CoordRunner::SelfBin(exe),
+            Err(_) => CoordRunner::External(plugin_bin_dir().join("loom-coord")),
+        });
 
     let mut ctx = LandCtx {
         repo: repo_root.clone(),
@@ -1260,7 +1276,7 @@ fn run_land(args: &[String]) -> LandResult<String> {
         return ctx.verify_integrated();
     }
 
-    let claims_res = run_coord(&coord_bin, &repo_root, &["list-claims"]);
+    let claims_res = run_coord(&coord_runner, &repo_root, &["list-claims"]);
     if claims_res.code != 0 {
         return Err(LandErr::new(10, "cannot list claims"));
     }
@@ -1279,7 +1295,7 @@ fn run_land(args: &[String]) -> LandResult<String> {
 
     let mut guard = LandGuard {
         repo: repo_root,
-        coord_bin,
+        coord_runner,
         session: sid,
         wt,
         br,

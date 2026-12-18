@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{CmdOutput, TempDir};
 use std::fs;
@@ -105,7 +105,7 @@ impl HcHarness {
         fs::create_dir_all(&bin_dir).expect("create stub bin dir");
         let stub_log = dir.path().join("hc.log");
         common::write_file(&stub_log, "");
-        common::write_executable(&bin_dir.join("hc"), DEFAULT_HC_STUB);
+        common::write_cached_stub(&bin_dir.join("hc"), DEFAULT_HC_STUB);
         Self {
             _dir: dir,
             bin_dir,
@@ -114,7 +114,7 @@ impl HcHarness {
     }
 
     fn write_hc_stub(&self, script: &str) {
-        common::write_executable(&self.bin_dir.join("hc"), script);
+        common::write_cached_stub(&self.bin_dir.join("hc"), script);
     }
 
     fn truncate_log(&self) {

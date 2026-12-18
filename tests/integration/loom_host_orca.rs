@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{CmdOutput, TempDir};
 use std::fs;
@@ -135,7 +135,7 @@ impl OrcaHarness {
         fs::create_dir_all(&bin_dir).expect("create stub bin dir");
         let stub_log = dir.path().join("orca.log");
         common::write_file(&stub_log, "");
-        common::write_executable(&bin_dir.join("orca"), DEFAULT_ORCA_STUB);
+        common::write_cached_stub(&bin_dir.join("orca"), DEFAULT_ORCA_STUB);
         Self {
             dir,
             bin_dir,
@@ -336,7 +336,7 @@ fn launch_starts_authoring_terminal_and_agent_sessions_and_honors_orca_cli_comma
 
     let alt_bin = h.dir.path().join("alt-orca");
     let alt_log = h.dir.path().join("alt.log");
-    common::write_executable(
+    common::write_cached_stub(
         &alt_bin,
         r#"#!/bin/bash
 printf 'ALT:%s\n' "$1" >>"${ALT_LOG:?}"

@@ -1,9 +1,10 @@
-mod common;
+use crate::common;
 
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const IDS: &str = "host_and_os required_tools git_identity repo_cleanliness init_mode coordination review_protocol eval_protocol client_adapter hook_trust egress_sandbox";
@@ -43,9 +44,35 @@ struct DoctorEnv {
     real_git: String,
 }
 
+fn cached_test_bash_version() -> &'static str {
+    static BASH_VER: OnceLock<String> = OnceLock::new();
+    BASH_VER.get_or_init(|| {
+        let bash = common::test_bash();
+        let out = common::run_cmd(
+            &bash,
+            &["-c", "printf %s \"$BASH_VERSION\""],
+            None,
+            &[],
+            None,
+        );
+        assert_eq!(
+            out.status, 0,
+            "failed querying test bash version: {}",
+            out.combined
+        );
+        out.stdout
+    })
+}
+
+struct DoctorTemplate {
+    tpl: common::InMemoryTemplate,
+    real_git: String,
+    uname_body: String,
+}
+
 impl DoctorEnv {
-    fn new() -> Self {
-        let work = common::TempDir::new("loom-doctor");
+    fn build_template() -> DoctorTemplate {
+        let work = common::TempDir::new("tpl-loom-doctor");
         let plugin = work.path().join("plugin");
         let plugin_bin = plugin.join("bin");
         let plugin_finders = plugin.join("finders");
@@ -101,14 +128,13 @@ impl DoctorEnv {
             stub_dir,
             home_dir,
             gitconfig,
-            real_git,
+            real_git: real_git.clone(),
         };
 
         let uname_body = format!(
             "case \"${{1:-}}\" in -s) echo \"${{FAKE_UNAME_S:-Darwin}}\";; -m) echo \"${{FAKE_UNAME_M:-arm64}}\";; -r) echo \"${{FAKE_UNAME_R:-23.0.0}}\";; *) exec {} \"$@\";; esac",
             sh_single_quote(&real_uname)
         );
-        env.stub("uname", &uname_body);
 
         let init = common::git(&env.repo, &["init", "-q", "-b", "main", "."]);
         assert_eq!(init.status, 0, "git init failed: {}", init.combined);
@@ -120,11 +146,41 @@ impl DoctorEnv {
             common::write_file(&env.repo.join(format!(".docs/status/{f}.md")), "");
         }
         env.commit_all("init");
+
+        let tpl = common::InMemoryTemplate::capture(env.work.path());
+        DoctorTemplate {
+            tpl,
+            real_git,
+            uname_body,
+        }
+    }
+
+    fn new() -> Self {
+        static DOCTOR_ENV_TEMPLATE: OnceLock<DoctorTemplate> = OnceLock::new();
+        let dt = DOCTOR_ENV_TEMPLATE.get_or_init(Self::build_template);
+
+        let work = common::TempDir::from_template("loom-doctor", &dt.tpl);
+        let plugin = work.path().join("plugin");
+        let repo = work.path().join("repo");
+        let stub_dir = work.path().join("stub");
+        let home_dir = work.path().join("home");
+        let gitconfig = work.path().join("gitconfig");
+
+        let env = Self {
+            work,
+            plugin,
+            repo,
+            stub_dir,
+            home_dir,
+            gitconfig,
+            real_git: dt.real_git.clone(),
+        };
+        env.stub("uname", &dt.uname_body);
         env
     }
 
     fn stub(&self, name: &str, body: &str) {
-        common::write_executable(&self.stub_dir.join(name), &format!("#!/bin/sh\n{body}\n"));
+        common::write_cached_stub(&self.stub_dir.join(name), &format!("#!/bin/sh\n{body}\n"));
     }
 
     fn commit_all(&self, msg: &str) {
@@ -180,17 +236,52 @@ impl DoctorEnv {
         common::run_shim_abs(bin_path, args, Some(cwd), &envs, None)
     }
 
+    fn run_loom_doctor(
+        &self,
+        args: &[&str],
+        extra_envs: &[(&str, Option<&str>)],
+    ) -> common::CmdOutput {
+        let home_str = self.home_dir.to_string_lossy().into_owned();
+        let gitconfig_str = self.gitconfig.to_string_lossy().into_owned();
+        let plugin_bin_str = self.plugin.join("bin").to_string_lossy().into_owned();
+        let base_path = std::env::var("PATH").unwrap_or_default();
+        let stubbed_path = if base_path.is_empty() {
+            self.stub_dir.to_string_lossy().into_owned()
+        } else {
+            format!("{}:{base_path}", self.stub_dir.display())
+        };
+
+        let mut envs: Vec<(&str, Option<&str>)> = vec![
+            ("HOME", Some(&home_str)),
+            ("GIT_CONFIG_SYSTEM", Some("/dev/null")),
+            ("GIT_CONFIG_NOSYSTEM", Some("1")),
+            ("GIT_CONFIG_GLOBAL", Some(&gitconfig_str)),
+            ("GIT_AUTHOR_NAME", None),
+            ("GIT_AUTHOR_EMAIL", None),
+            ("GIT_COMMITTER_NAME", None),
+            ("GIT_COMMITTER_EMAIL", None),
+            ("LOOM_LEASE_TTL", None),
+            ("LOOM_DOCTOR_BASH_VERSION", Some(cached_test_bash_version())),
+            ("LOOM_SHIM_DIR", Some(&plugin_bin_str)),
+            ("LOOM_INVOKED_AS", Some("loom-doctor")),
+            ("FAKE_UNAME_S", None),
+            ("FAKE_UNAME_M", None),
+            ("FAKE_UNAME_R", None),
+            ("PATH", Some(&stubbed_path)),
+        ];
+        envs.extend_from_slice(extra_envs);
+        let mut full_args = Vec::with_capacity(args.len() + 1);
+        full_args.push("doctor");
+        full_args.extend_from_slice(args);
+        common::run_loom(&full_args, Some(&self.repo), &envs, None)
+    }
+
     fn doctor(&self, args: &[&str]) -> common::CmdOutput {
-        self.run_shim_in(&self.plugin.join("bin/loom-doctor"), &self.repo, args, &[])
+        self.run_loom_doctor(args, &[])
     }
 
     fn doctor_env(&self, args: &[&str], extra_envs: &[(&str, Option<&str>)]) -> common::CmdOutput {
-        self.run_shim_in(
-            &self.plugin.join("bin/loom-doctor"),
-            &self.repo,
-            args,
-            extra_envs,
-        )
+        self.run_loom_doctor(args, extra_envs)
     }
 
     fn loom_cli(&self, args: &[&str]) -> common::CmdOutput {
@@ -490,9 +581,20 @@ fn old_tool_versions_are_errors_naming_the_tool() {
 }
 
 #[test]
-fn old_git_and_old_node_are_both_reported() {
+fn old_git_is_reported_and_node_is_not_required() {
     let ctx = DoctorEnv::new();
-    ctx.stub("node", "echo v16.20.0");
+    ctx.stub("node", "exit 127");
+
+    let no_node_out = ctx.doctor(&["--json"]);
+    assert_eq!(no_node_out.status, 0, "{}", no_node_out.combined);
+    assert_eq!(
+        check_field(&no_node_out, "required_tools", "status"),
+        "pass"
+    );
+    let pass_ev = check_field(&no_node_out, "required_tools", "evidence");
+    assert_eq!(pass_ev, "bash, git>=2.34, jq>=1.6, sha256 usable");
+    assert!(!pass_ev.contains("node"), "{pass_ev}");
+
     let git_stub = format!(
         "if [ \"${{1:-}}\" = \"--version\" ]; then echo \"git version 2.30.1\"; exit 0; fi\nexec {} \"$@\"",
         sh_single_quote(&ctx.real_git)
@@ -503,7 +605,7 @@ fn old_git_and_old_node_are_both_reported() {
     assert_eq!(out.status, 1, "{}", out.combined);
     let ev = check_field(&out, "required_tools", "evidence");
     assert!(ev.contains("git>=2.34"), "{ev}");
-    assert!(ev.contains("node>=18"), "{ev}");
+    assert!(!ev.contains("node"), "{ev}");
 }
 
 #[test]

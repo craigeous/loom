@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{CmdOutput, TempDir};
 use serde_json::json;

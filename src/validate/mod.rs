@@ -4,6 +4,7 @@ pub mod yaml;
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs;
@@ -122,6 +123,9 @@ struct Validator {
     rule_exceptions_used: HashSet<String>,
     evaluation_records: Vec<EvalRecord>,
     notes_stderr: Vec<String>,
+    first_parent_pos: OnceLock<HashMap<String, usize>>,
+    commit_cache: RefCell<HashMap<String, Option<String>>>,
+    ancestor_cache: RefCell<HashMap<(String, String), bool>>,
 }
 
 impl Validator {
@@ -146,6 +150,9 @@ impl Validator {
             rule_exceptions_used: HashSet::new(),
             evaluation_records: Vec::new(),
             notes_stderr: Vec::new(),
+            first_parent_pos: OnceLock::new(),
+            commit_cache: RefCell::new(HashMap::new()),
+            ancestor_cache: RefCell::new(HashMap::new()),
         };
         v.files = v.discover();
         v
@@ -2377,17 +2384,59 @@ impl Validator {
         }
     }
 
+    fn first_parent_positions(&self) -> &HashMap<String, usize> {
+        self.first_parent_pos.get_or_init(|| {
+            let mut map = HashMap::new();
+            if let Ok(out) = self.git_utf8(&["rev-list", "--first-parent", "HEAD"]) {
+                for (idx, line) in out.lines().enumerate() {
+                    let sha = line.trim();
+                    if sha.len() == 40 {
+                        map.insert(sha.to_ascii_lowercase(), idx);
+                    }
+                }
+            }
+            map
+        })
+    }
+
     fn event_commit(&self, commit_hint: Option<&str>) -> Option<String> {
         let c = commit_hint?;
+        if c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let lower = c.to_ascii_lowercase();
+            if self.first_parent_positions().contains_key(&lower) {
+                return Some(lower);
+            }
+        }
+        if let Some(cached) = self.commit_cache.borrow().get(c) {
+            return cached.clone();
+        }
         let arg = format!("{c}^{{commit}}");
-        self.git_utf8(&["rev-parse", "--verify", "--quiet", "--end-of-options", &arg])
+        let resolved = self
+            .git_utf8(&["rev-parse", "--verify", "--quiet", "--end-of-options", &arg])
             .ok()
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty());
+        self.commit_cache
+            .borrow_mut()
+            .insert(c.to_string(), resolved.clone());
+        resolved
     }
 
     fn is_ancestor(&self, left: &str, right: &str) -> bool {
-        run_git(&self.root, &["merge-base", "--is-ancestor", left, right]).code == 0
+        if left == right {
+            return true;
+        }
+        let fp = self.first_parent_positions();
+        if let (Some(&lp), Some(&rp)) = (fp.get(left), fp.get(right)) {
+            return lp >= rp;
+        }
+        let key = (left.to_string(), right.to_string());
+        if let Some(&cached) = self.ancestor_cache.borrow().get(&key) {
+            return cached;
+        }
+        let ans = run_git(&self.root, &["merge-base", "--is-ancestor", left, right]).code == 0;
+        self.ancestor_cache.borrow_mut().insert(key, ans);
+        ans
     }
 
     fn validate_evaluations(&mut self) {
@@ -3693,15 +3742,9 @@ fn is_fail_return(kind: &str, from: &str, to: &str) -> bool {
         || (kind == "plan" && from == "Implemented" && to == "In Progress")
 }
 
-fn usage_err(msg: &str) -> ! {
-    eprintln!("validate-repository: {msg}");
-    eprintln!("{USAGE_TEXT}");
-    std::process::exit(2);
-}
-
-fn resolve_baseline(root: &Path, reference: &str) -> String {
+fn resolve_baseline(root: &Path, reference: &str) -> Result<String, String> {
     if reference.contains('\0') || reference.starts_with('-') {
-        usage_err(&format!("invalid baseline ref: {reference}"));
+        return Err(format!("invalid baseline ref: {reference}"));
     }
     let exists = |name: &str| {
         Command::new("git")
@@ -3719,7 +3762,7 @@ fn resolve_baseline(root: &Path, reference: &str) -> String {
         .filter(|prefix| exists(&format!("{prefix}{reference}")))
         .count();
     if namespaces > 1 {
-        usage_err(&format!("ambiguous baseline ref: {reference}"));
+        return Err(format!("ambiguous baseline ref: {reference}"));
     }
     let obj = format!("{reference}^{{commit}}");
     let res = run_git(
@@ -3727,13 +3770,13 @@ fn resolve_baseline(root: &Path, reference: &str) -> String {
         &["rev-parse", "--verify", "--quiet", "--end-of-options", &obj],
     );
     if res.code == 0 && !res.stdout.is_empty() {
-        res.stdout.trim().to_string()
+        Ok(res.stdout.trim().to_string())
     } else {
-        usage_err(&format!("baseline ref is unavailable: {reference}"));
+        Err(format!("baseline ref is unavailable: {reference}"))
     }
 }
 
-pub fn main(args: &[String]) -> i32 {
+pub fn run_captured(args: &[String]) -> (i32, String, String) {
     let mut root_arg: Option<PathBuf> = None;
     let mut mode: Option<Mode> = None;
     let mut baseline_ref: Option<String> = None;
@@ -3745,10 +3788,10 @@ pub fn main(args: &[String]) -> i32 {
         match a {
             "--root" => {
                 if root_arg.is_some() {
-                    return usage_code("unknown or repeated argument: --root");
+                    return usage_captured("unknown or repeated argument: --root");
                 }
                 if i + 1 >= args.len() || args[i + 1].starts_with("--") {
-                    return usage_code("--root requires a path");
+                    return usage_captured("--root requires a path");
                 }
                 let p = PathBuf::from(&args[i + 1]);
                 let abs = if p.is_absolute() {
@@ -3763,27 +3806,27 @@ pub fn main(args: &[String]) -> i32 {
             }
             "--baseline" => {
                 if baseline_ref.is_some() {
-                    return usage_code("unknown or repeated argument: --baseline");
+                    return usage_captured("unknown or repeated argument: --baseline");
                 }
                 if i + 1 >= args.len() || args[i + 1].starts_with('-') {
-                    return usage_code("--baseline requires a Git ref");
+                    return usage_captured("--baseline requires a Git ref");
                 }
                 baseline_ref = Some(args[i + 1].clone());
                 i += 2;
             }
             "--release" => {
                 if release_version.is_some() {
-                    return usage_code("unknown or repeated argument: --release");
+                    return usage_captured("unknown or repeated argument: --release");
                 }
                 if i + 1 >= args.len() || args[i + 1].starts_with('-') {
-                    return usage_code("--release requires a release version");
+                    return usage_captured("--release requires a release version");
                 }
                 release_version = Some(args[i + 1].clone());
                 i += 2;
             }
             "--metadata" | "--links" | "--all" => {
                 if mode.is_some() {
-                    return usage_code(&format!("unknown or repeated argument: {a}"));
+                    return usage_captured(&format!("unknown or repeated argument: {a}"));
                 }
                 mode = Some(match a {
                     "--metadata" => Mode::Metadata,
@@ -3792,7 +3835,7 @@ pub fn main(args: &[String]) -> i32 {
                 });
                 i += 1;
             }
-            _ => return usage_code(&format!("unknown or repeated argument: {a}")),
+            _ => return usage_captured(&format!("unknown or repeated argument: {a}")),
         }
     }
 
@@ -3800,10 +3843,10 @@ pub fn main(args: &[String]) -> i32 {
         mode = Some(Mode::Metadata);
     }
     let Some(mode) = mode else {
-        return usage_code("exactly one of --metadata, --links, or --all is required");
+        return usage_captured("exactly one of --metadata, --links, or --all is required");
     };
     if baseline_ref.is_some() && mode != Mode::All {
-        return usage_code("--baseline is only valid with --all");
+        return usage_captured("--baseline is only valid with --all");
     }
 
     let raw_root = match root_arg {
@@ -3816,20 +3859,29 @@ pub fn main(args: &[String]) -> i32 {
                 .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             let res = run_git(&probe_dir, &["rev-parse", "--show-toplevel"]);
             if res.code != 0 || res.stdout.is_empty() {
-                return usage_code("cannot resolve Git root; pass --root");
+                return usage_captured("cannot resolve Git root; pass --root");
             }
             PathBuf::from(res.stdout.trim())
         }
     };
     let Ok(root) = fs::canonicalize(&raw_root) else {
-        eprintln!(
-            "validate-repository: cannot canonicalize root: {}",
-            raw_root.display()
+        return (
+            2,
+            String::new(),
+            format!(
+                "validate-repository: cannot canonicalize root: {}\n",
+                raw_root.display()
+            ),
         );
-        return 2;
     };
 
-    let baseline_commit = baseline_ref.as_deref().map(|r| resolve_baseline(&root, r));
+    let baseline_commit = match baseline_ref.as_deref() {
+        Some(r) => match resolve_baseline(&root, r) {
+            Ok(sha) => Some(sha),
+            Err(msg) => return usage_captured(&msg),
+        },
+        None => None,
+    };
 
     let mut v = Validator::new(root, mode, baseline_commit, release_version);
     if matches!(mode, Mode::Links | Mode::All) {
@@ -3847,25 +3899,44 @@ pub fn main(args: &[String]) -> i32 {
         v.validate_instruction_adapters();
     }
 
+    let mut stderr = String::new();
     for note in &v.notes_stderr {
-        eprintln!("{note}");
+        stderr.push_str(note);
+        stderr.push('\n');
     }
     v.diagnostics.sort();
     for line in &v.diagnostics {
-        eprintln!("{line}");
+        stderr.push_str(line);
+        stderr.push('\n');
     }
     if !v.diagnostics.is_empty() {
-        return 1;
+        return (1, String::new(), stderr);
     }
-    println!("Repository {} validation passed", mode.as_str());
-    let _ = io::stdout().flush();
-    0
+    (
+        0,
+        format!("Repository {} validation passed\n", mode.as_str()),
+        stderr,
+    )
 }
 
-fn usage_code(msg: &str) -> i32 {
-    eprintln!("validate-repository: {msg}");
-    eprintln!("{USAGE_TEXT}");
-    2
+pub fn main(args: &[String]) -> i32 {
+    let (code, stdout, stderr) = run_captured(args);
+    if !stderr.is_empty() {
+        eprint!("{stderr}");
+    }
+    if !stdout.is_empty() {
+        print!("{stdout}");
+        let _ = io::stdout().flush();
+    }
+    code
+}
+
+fn usage_captured(msg: &str) -> (i32, String, String) {
+    (
+        2,
+        String::new(),
+        format!("validate-repository: {msg}\n{USAGE_TEXT}\n"),
+    )
 }
 
 #[cfg(test)]

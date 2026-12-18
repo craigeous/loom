@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use loom::util::sha256_bytes;
 use regex::Regex;
@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 const SHIM_REL_PATH: &str = "plugins/loom/bin/loom-review";
 const FINDERS: [&str; 3] = [
@@ -206,9 +207,15 @@ struct ReviewHarness {
     run_dir: Option<PathBuf>,
 }
 
+struct ReviewTemplate {
+    tpl: common::InMemoryTemplate,
+    base: String,
+    head: String,
+}
+
 impl ReviewHarness {
-    fn new() -> Self {
-        let work = common::TempDir::new("loom-review");
+    fn build_template() -> ReviewTemplate {
+        let work = common::TempDir::new("tpl-loom-review");
         let repo = work.path().join("repo");
         fs::create_dir_all(&repo).expect("mkdir repo");
 
@@ -269,13 +276,25 @@ impl ReviewHarness {
 
         let evidence = work.path().join("evidence.txt");
         common::write_file(&evidence, "gate green\n");
+
+        let tpl = common::InMemoryTemplate::capture(work.path());
+        ReviewTemplate { tpl, base, head }
+    }
+
+    fn new() -> Self {
+        static REVIEW_TEMPLATE: OnceLock<ReviewTemplate> = OnceLock::new();
+        let rt = REVIEW_TEMPLATE.get_or_init(Self::build_template);
+
+        let work = common::TempDir::from_template("loom-review", &rt.tpl);
+        let repo = work.path().join("repo");
+        let evidence = work.path().join("evidence.txt");
         let review_root = repo.join(".git/loom/review");
 
         Self {
             work,
             repo,
-            base,
-            head,
+            base: rt.base.clone(),
+            head: rt.head.clone(),
             evidence,
             review_root,
             run_dir: None,
@@ -308,7 +327,17 @@ impl ReviewHarness {
     }
 
     fn run_loom(&self, args: &[&str], extra: &[(&str, Option<&str>)]) -> common::CmdOutput {
-        let envs = Self::merged_envs(extra);
+        let shim_dir = common::repo_root()
+            .join("plugins/loom/bin")
+            .to_string_lossy()
+            .into_owned();
+        let bin_s = common::loom_bin().to_string_lossy().into_owned();
+        let mut defaults = vec![
+            ("LOOM_SHIM_DIR", Some(shim_dir.as_str())),
+            ("LOOM_BIN", Some(bin_s.as_str())),
+        ];
+        defaults.extend_from_slice(extra);
+        let envs = Self::merged_envs(&defaults);
         let mut full = Vec::with_capacity(args.len() + 1);
         full.push("review");
         full.extend_from_slice(args);
@@ -372,7 +401,7 @@ impl ReviewHarness {
     fn prep_env(&self, extra: &[&str], envs: &[(&str, Option<&str>)]) -> common::CmdOutput {
         let args = self.prep_args(extra);
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        self.run_shim(&refs, envs)
+        self.run_loom(&refs, envs)
     }
 
     fn prep(&self, extra: &[&str]) -> common::CmdOutput {
@@ -388,7 +417,7 @@ impl ReviewHarness {
     fn prep_raw(&self, extra: &[&str]) -> common::CmdOutput {
         let args = self.prep_raw_args(extra);
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        self.run_shim(&refs, &[])
+        self.run_loom(&refs, &[])
     }
 
     fn prepared_env(&mut self, envs: &[(&str, Option<&str>)]) -> PathBuf {
@@ -421,7 +450,7 @@ impl ReviewHarness {
         let repo_s = self.repo.to_string_lossy().into_owned();
         let mut args = vec!["validate", run_s.as_str(), "--repo", repo_s.as_str()];
         args.extend_from_slice(extra);
-        self.run_shim(&args, envs)
+        self.run_loom(&args, envs)
     }
 
     fn val(&self, extra: &[&str]) -> common::CmdOutput {
@@ -441,7 +470,7 @@ impl ReviewHarness {
         let repo_s = self.repo.to_string_lossy().into_owned();
         let mut args = vec!["status", run_s.as_str(), "--repo", repo_s.as_str()];
         args.extend_from_slice(extra);
-        self.run_shim(&args, envs)
+        self.run_loom(&args, envs)
     }
 
     fn stat(&self, extra: &[&str]) -> common::CmdOutput {
@@ -469,7 +498,7 @@ impl ReviewHarness {
             out_s = p.to_string_lossy().into_owned();
             args.extend(["--out", out_s.as_str()]);
         }
-        self.run_shim(&args, envs)
+        self.run_loom(&args, envs)
     }
 
     fn assemble_loom(
@@ -493,7 +522,7 @@ impl ReviewHarness {
         let mut args = vec!["clean"];
         args.extend_from_slice(extra);
         args.extend(["--repo", repo_s.as_str()]);
-        self.run_shim(&args, envs)
+        self.run_loom(&args, envs)
     }
 
     fn read_manifest(&self) -> Value {

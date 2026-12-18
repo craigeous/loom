@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use chrono::{DateTime, Local};
 use loom::util::sha256_bytes;
@@ -8,11 +8,11 @@ use std::io::Write;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
 const EW_SHIM: &str = "plugins/loom/bin/loom-eval-workspace";
-const RV_SHIM: &str = "plugins/loom/bin/loom-review";
 const PINPATH: &str = "/usr/bin:/bin";
 const FINDERS: [&str; 3] = [
     "review-correctness/v1",
@@ -334,15 +334,21 @@ struct EvalHarness {
     plan_rel: String,
 }
 
+struct EwTemplate {
+    tpl: common::InMemoryTemplate,
+    base: String,
+    head_sha: String,
+    docs_sha: String,
+}
+
 impl EvalHarness {
-    fn new() -> Self {
-        let work = common::TempDir::new("loom-eval-ws");
+    fn build_template() -> EwTemplate {
+        let work = common::TempDir::new("tpl-loom-eval-ws");
         let root = work.path();
         let repo = root.join("repo");
         let tmp = root.join("tmp");
         let home = root.join("home");
         let out_parent = root.join("out");
-        let out = out_parent.join("run1");
 
         fs::create_dir_all(&repo).expect("mkdir repo");
         fs::create_dir_all(&tmp).expect("mkdir tmp");
@@ -449,6 +455,30 @@ exit "${GATE_EXIT:-0}"
         common::write_file(&evidence, "gate green\n");
         common::write_file(&dep, "dependency payload\n");
 
+        let tpl = common::InMemoryTemplate::capture(root);
+        EwTemplate {
+            tpl,
+            base,
+            head_sha,
+            docs_sha,
+        }
+    }
+
+    fn new() -> Self {
+        static EW_TEMPLATE: OnceLock<EwTemplate> = OnceLock::new();
+        let ewt = EW_TEMPLATE.get_or_init(Self::build_template);
+
+        let work = common::TempDir::from_template("loom-eval-ws", &ewt.tpl);
+        let root = work.path();
+
+        let repo = root.join("repo");
+        let tmp = root.join("tmp");
+        let home = root.join("home");
+        let out_parent = root.join("out");
+        let out = out_parent.join("run1");
+        let evidence = root.join("evidence.txt");
+        let dep = root.join("dep.txt");
+
         Self {
             work,
             repo,
@@ -458,9 +488,9 @@ exit "${GATE_EXIT:-0}"
             out,
             evidence,
             dep,
-            base,
-            head_sha,
-            docs_sha,
+            base: ewt.base.clone(),
+            head_sha: ewt.head_sha.clone(),
+            docs_sha: ewt.docs_sha.clone(),
             rrev: None,
             rfindings: None,
             plan_rel: PLAN_REL_DEFAULT.to_string(),
@@ -491,15 +521,25 @@ exit "${GATE_EXIT:-0}"
     ) -> common::CmdOutput {
         let tmp = self.tmp_s();
         let home = self.home_s();
+        let shim_dir = common::repo_root()
+            .join("plugins/loom/bin")
+            .to_string_lossy()
+            .into_owned();
+        let bin_s = common::loom_bin().to_string_lossy().into_owned();
         let mut envs: Vec<(&str, Option<&str>)> = vec![
             ("TMPDIR", Some(tmp.as_str())),
             ("HOME", Some(home.as_str())),
             ("GIT_CONFIG_GLOBAL", Some("/dev/null")),
             ("GIT_CONFIG_SYSTEM", Some("/dev/null")),
             ("GIT_CONFIG_NOSYSTEM", Some("1")),
+            ("LOOM_SHIM_DIR", Some(shim_dir.as_str())),
+            ("LOOM_BIN", Some(bin_s.as_str())),
         ];
         envs.extend_from_slice(extra_envs);
-        common::run_shim(EW_SHIM, args, cwd, &envs, None)
+        let mut full = Vec::with_capacity(args.len() + 1);
+        full.push("eval-workspace");
+        full.extend_from_slice(args);
+        common::run_loom(&full, cwd, &envs, None)
     }
 
     fn ew(&self, args: &[&str]) -> common::CmdOutput {
@@ -559,14 +599,24 @@ exit "${GATE_EXIT:-0}"
     fn rv(&self, args: &[&str]) -> common::CmdOutput {
         let tmp = self.tmp_s();
         let home = self.home_s();
+        let shim_dir = common::repo_root()
+            .join("plugins/loom/bin")
+            .to_string_lossy()
+            .into_owned();
+        let bin_s = common::loom_bin().to_string_lossy().into_owned();
         let envs = [
             ("TMPDIR", Some(tmp.as_str())),
             ("HOME", Some(home.as_str())),
             ("GIT_CONFIG_GLOBAL", Some("/dev/null")),
             ("GIT_CONFIG_SYSTEM", Some("/dev/null")),
             ("GIT_CONFIG_NOSYSTEM", Some("1")),
+            ("LOOM_SHIM_DIR", Some(shim_dir.as_str())),
+            ("LOOM_BIN", Some(bin_s.as_str())),
         ];
-        common::run_shim(RV_SHIM, args, None, &envs, None)
+        let mut full = Vec::with_capacity(args.len() + 1);
+        full.push("review");
+        full.extend_from_slice(args);
+        common::run_loom(&full, None, &envs, None)
     }
 
     fn prep_plan(&self, extra: &[&str]) -> common::CmdOutput {

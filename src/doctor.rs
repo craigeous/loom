@@ -164,10 +164,6 @@ fn check_required_tools() -> CheckEntry {
     if !ver_ge(&jq_ver, 1, 6) {
         missing.push_str(" jq>=1.6");
     }
-    let node_ver = run_cmd_stdout("node", &["--version"]);
-    if !ver_ge(&node_ver, 18, 0) {
-        missing.push_str(" node>=18");
-    }
     if !can_sha256("shasum", &["-a", "256"]) && !can_sha256("sha256sum", &[]) {
         missing.push_str(" sha256(shasum|sha256sum)");
     }
@@ -182,7 +178,7 @@ fn check_required_tools() -> CheckEntry {
         CheckEntry {
             id: "required_tools",
             status: "pass",
-            evidence: "bash, git>=2.34, jq>=1.6, node>=18, sha256 usable".to_string(),
+            evidence: "bash, git>=2.34, jq>=1.6, sha256 usable".to_string(),
         }
     }
 }

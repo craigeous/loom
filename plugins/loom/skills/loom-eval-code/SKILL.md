@@ -26,7 +26,7 @@ Target: the workflow argument (if empty, the next `Implemented` slice).
    configuration). Give it those blind inputs only.
 3. The role **re-runs the gate** (doesn't trust the claim; when full `scripts/check`
    evidence is already bound to the exact reviewed commit, it runs fast static checks
-   plus the slice's target `cargo test --locked --test <suite>` target(s) with
+   plus the slice's target `cargo test --locked <suite>::` filter(s) with
    `TMPDIR=/private/tmp`, or `scripts/check` when a full rerun is required) and produces its
    verdict (PASS/FAIL + severity) to its confined scratch/output workspace, then
    returns — it does not write into `.docs/evaluations/`, set the status line, or

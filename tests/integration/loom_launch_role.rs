@@ -1,10 +1,11 @@
-mod common;
+use crate::common;
 
 use regex::Regex;
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SHIM_REL_PATH: &str = "plugins/loom/bin/loom-launch-role";
@@ -109,7 +110,7 @@ impl TestCtx {
             "#!{}\nif [ \"$1\" = \"--version\" ]; then\n    printf '1.4.12\\n'\n    exit 0\nfi\nprintf \"Fetching available models...\\n\"\nprintf \"claude-opus-5-5-high\\tClaude Opus 5.5 (High)\\n\"\nprintf \"claude-opus-5-5-low\\tClaude Opus 5.5 (Low)\\n\"\nprintf \"gemini-3.8-flash-low\\tFlash (Low)\\n\"\n",
             bash.display()
         );
-        common::write_executable(&self.agy_stub, &script);
+        common::write_cached_stub(&self.agy_stub, &script);
     }
 
     fn write_codex_config(&self, lines: &[&str]) {
@@ -177,11 +178,16 @@ impl TestCtx {
         cwd: Option<&Path>,
         extra_envs: &[(&str, Option<&str>)],
     ) -> common::CmdOutput {
-        let mut envs = self.build_envs(extra_envs);
-        let dir_str = shim_dir.map(|d| d.to_string_lossy().into_owned());
-        if let Some(ref s) = dir_str {
-            envs.push(("LOOM_SHIM_DIR", Some(s.as_str())));
-        }
+        let default_dir = common::repo_root().join("plugins/loom/bin");
+        let dir = shim_dir.unwrap_or(&default_dir);
+        let dir_str = dir.to_string_lossy().into_owned();
+        let invoked_str = dir.join("loom-launch-role").to_string_lossy().into_owned();
+        let bin_str = common::loom_bin().to_string_lossy().into_owned();
+        let mut envs = self.build_envs(&[]);
+        envs.push(("LOOM_SHIM_DIR", Some(dir_str.as_str())));
+        envs.push(("LOOM_INVOKED_AS", Some(invoked_str.as_str())));
+        envs.push(("LOOM_BIN", Some(bin_str.as_str())));
+        envs.extend_from_slice(extra_envs);
         let mut loom_args = Vec::with_capacity(args.len() + 1);
         loom_args.push("launch-role");
         loom_args.extend_from_slice(args);
@@ -240,11 +246,11 @@ impl TestCtx {
     }
 
     fn launch(&self, args: &[&str]) -> common::CmdOutput {
-        self.run_with_parity(None, args, None, &[])
+        self.run_direct_only(None, args, None, &[])
     }
 
     fn launch_env(&self, extra_envs: &[(&str, Option<&str>)], args: &[&str]) -> common::CmdOutput {
-        self.run_with_parity(None, args, None, extra_envs)
+        self.run_direct_only(None, args, None, extra_envs)
     }
 
     fn launch_codex(&self, args: &[&str]) -> common::CmdOutput {
@@ -255,12 +261,14 @@ impl TestCtx {
     }
 
     fn launch_fixture(&self, fixture: &FixtureRoot, args: &[&str]) -> common::CmdOutput {
-        self.run_with_parity(Some(&fixture.shim_path()), args, None, &[])
+        let shim_dir = fixture.path().join("bin");
+        self.run_direct_only(Some(&shim_dir), args, None, &[])
     }
 
     fn launch_fixture_codex(&self, fixture: &FixtureRoot, args: &[&str]) -> common::CmdOutput {
-        self.run_with_parity(
-            Some(&fixture.shim_path()),
+        let shim_dir = fixture.path().join("bin");
+        self.run_direct_only(
+            Some(&shim_dir),
             args,
             None,
             &[("LOOM_LAUNCH_ROLE_CODEX_BIN", Some(self.codex_stub_str()))],
@@ -283,8 +291,8 @@ struct FixtureRoot {
 }
 
 impl FixtureRoot {
-    fn new() -> Self {
-        let dir = common::TempDir::new("loom-launch-role-root");
+    fn build_template() -> common::InMemoryTemplate {
+        let dir = common::TempDir::new("tpl-loom-launch-role-root");
         let root = dir.path().to_path_buf();
         let repo = common::repo_root();
         let plugin = repo.join("plugins/loom");
@@ -332,6 +340,14 @@ impl FixtureRoot {
             .expect("copy skill");
         }
 
+        common::InMemoryTemplate::capture(&root)
+    }
+
+    fn new() -> Self {
+        static FIXTURE_ROOT_TEMPLATE: OnceLock<common::InMemoryTemplate> = OnceLock::new();
+        let tpl = FIXTURE_ROOT_TEMPLATE.get_or_init(Self::build_template);
+        let dir = common::TempDir::from_template("loom-launch-role-root", tpl);
+        let root = dir.path().to_path_buf();
         Self { _dir: dir, root }
     }
 
@@ -1181,14 +1197,14 @@ fn release_no_flag_and_pinned_release_emit_equivalent_descriptors() {
     ctx.make_codex_stub();
     let extra = [("LOOM_LAUNCH_ROLE_CODEX_BIN", Some(ctx.codex_stub_str()))];
 
+    let shim_dir = fixture.path().join("bin");
     for client in ["claude", "codex", "antigravity"] {
         for role in ROLES {
-            let default_out =
-                ctx.run_with_parity(Some(&fixture.shim_path()), &[client, role], None, &extra);
+            let default_out = ctx.run_direct_only(Some(&shim_dir), &[client, role], None, &extra);
             assert_status(&default_out, 0, &format!("default {client} {role}"));
 
-            let pinned_out = ctx.run_with_parity(
-                Some(&fixture.shim_path()),
+            let pinned_out = ctx.run_direct_only(
+                Some(&shim_dir),
                 &[client, role, "--release", "0.4.0"],
                 None,
                 &extra,
@@ -2144,7 +2160,7 @@ fn model_fresh_cache_used_without_invoking_agy() {
     ctx.make_agy_stub();
     ctx.write_agy_cache(now_epoch(), &["claude-opus-5-5-high"]);
     let bash = common::test_bash();
-    common::write_executable(&ctx.agy_stub, &format!("#!{}\nexit 1\n", bash.display()));
+    common::write_cached_stub(&ctx.agy_stub, &format!("#!{}\nexit 1\n", bash.display()));
     let out = ctx.launch_env(
         &[("LOOM_LAUNCH_ROLE_AGY_BIN", Some(ctx.agy_stub_str()))],
         &["antigravity", "planner"],

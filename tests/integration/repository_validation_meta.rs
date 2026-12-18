@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{CmdOutput, TempDir};
 use regex::Regex;
@@ -31,41 +31,11 @@ fn find_real_tool(name: &str) -> String {
 }
 
 fn populate_metadata_root(root: &Path) {
-    let repo = common::repo_root();
-    fs::create_dir_all(root.join(".claude-plugin")).expect("mkdir .claude-plugin");
-    fs::create_dir_all(root.join(".agents/plugins")).expect("mkdir .agents/plugins");
-    fs::create_dir_all(root.join("plugins")).expect("mkdir plugins");
-    fs::create_dir_all(root.join("scripts/validation")).expect("mkdir scripts/validation");
-
-    common::copy_dir_all(&repo.join("plugins/loom"), &root.join("plugins/loom"));
-    fs::copy(
-        repo.join(".claude-plugin/marketplace.json"),
-        root.join(".claude-plugin/marketplace.json"),
-    )
-    .expect("copy claude marketplace");
-    fs::copy(
-        repo.join(".agents/plugins/marketplace.json"),
-        root.join(".agents/plugins/marketplace.json"),
-    )
-    .expect("copy codex marketplace");
-    fs::copy(repo.join("README.md"), root.join("README.md")).expect("copy README.md");
-    fs::copy(repo.join("LICENSE"), root.join("LICENSE")).expect("copy LICENSE");
-    common::write_file(
-        &root.join("CHANGELOG.md"),
-        "# Changelog\n\n## [0.2.0]\n\n- Fixture change.\n",
-    );
-    common::copy_dir_all(&repo.join("scripts/schemas"), &root.join("scripts/schemas"));
-    fs::copy(
-        repo.join("scripts/validation/relative-link-allowlist.txt"),
-        root.join("scripts/validation/relative-link-allowlist.txt"),
-    )
-    .expect("copy allowlist");
+    common::materialize_metadata_root(root);
 }
 
 fn make_metadata_root() -> TempDir {
-    let dir = TempDir::new("metadata");
-    populate_metadata_root(dir.path());
-    dir
+    TempDir::from_template("metadata", common::metadata_root_template())
 }
 
 fn make_link_root() -> TempDir {
@@ -137,7 +107,7 @@ fn apply_overlay(root: &Path, overlay: &str) {
 
 fn run_validate(root: &Path, mode_flag: &str) -> CmdOutput {
     let root_s = root.to_string_lossy().into_owned();
-    common::run_loom(&["validate", "--root", &root_s, mode_flag], None, &[], None)
+    common::run_validate_in_process(&["--root", &root_s, mode_flag])
 }
 
 fn metadata(root: &Path) -> CmdOutput {
@@ -223,7 +193,7 @@ fn inventory_plugin_links(root: &Path) {
     common::write_file(&allowlist_path, &text);
 }
 
-fn make_docs_root() -> TempDir {
+fn build_docs_root_uncached() -> TempDir {
     let dir = make_metadata_root();
     let root = dir.path();
 
@@ -364,6 +334,15 @@ None.
 
     fixture_commit(root, "initial");
     dir
+}
+
+fn make_docs_root() -> TempDir {
+    static META_DOCS_TEMPLATE: OnceLock<common::InMemoryTemplate> = OnceLock::new();
+    let tpl = META_DOCS_TEMPLATE.get_or_init(|| {
+        let tmp = build_docs_root_uncached();
+        common::InMemoryTemplate::capture(tmp.path())
+    });
+    TempDir::from_template("metadata", tpl)
 }
 
 fn docs_all(root: &Path) -> CmdOutput {

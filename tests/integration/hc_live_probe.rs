@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{CmdOutput, TempDir};
 use std::fs;
@@ -64,7 +64,7 @@ impl ProbeHarness {
         let bin_dir = tmp.path().join("bin");
         let stub_log = tmp.path().join("hc.log");
         let evid_file = tmp.path().join("evidence/ev.txt");
-        common::write_executable(&bin_dir.join("hc"), HC_STUB_SCRIPT);
+        common::write_cached_stub(&bin_dir.join("hc"), HC_STUB_SCRIPT);
         common::write_file(&stub_log, "");
         Self {
             tmp,
