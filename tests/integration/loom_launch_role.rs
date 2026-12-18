@@ -303,7 +303,7 @@ impl FixtureRoot {
         fs::set_permissions(&shim_dst, fs::Permissions::from_mode(0o755)).expect("chmod shim");
 
         fs::create_dir_all(root.join("adapters/compatibility")).expect("mkdir compat");
-        for ver in ["v0.2.0.json", "v0.3.0.json", "v0.4.0.json"] {
+        for ver in ["v0.2.0.json", "v0.3.0.json", "v0.4.0.json", "v0.4.1.json"] {
             fs::copy(
                 plugin.join("adapters/compatibility").join(ver),
                 root.join("adapters/compatibility").join(ver),
@@ -971,8 +971,8 @@ fn codex_missing_compatibility_matrix_fails_closed() {
     let ctx = TestCtx::new("lr-codex-no-matrix");
     let fixture = FixtureRoot::new();
     ctx.make_codex_stub();
-    fs::remove_file(fixture.path().join("adapters/compatibility/v0.4.0.json"))
-        .expect("remove v0.4.0.json");
+    fs::remove_file(fixture.path().join("adapters/compatibility/v0.4.1.json"))
+        .expect("remove v0.4.1.json");
     let out = ctx.launch_fixture_codex(&fixture, &["codex", "researcher"]);
     assert_status(&out, 2, "missing compatibility matrix");
     assert!(
@@ -987,7 +987,7 @@ fn codex_wrong_matrix_schema_identity_fails_closed() {
     let ctx = TestCtx::new("lr-codex-bad-schema-id");
     let fixture = FixtureRoot::new();
     ctx.make_codex_stub();
-    fixture.edit_json("adapters/compatibility/v0.4.0.json", |v| {
+    fixture.edit_json("adapters/compatibility/v0.4.1.json", |v| {
         v["schema"] = json!("bogus");
     });
     let out = ctx.launch_fixture_codex(&fixture, &["codex", "researcher"]);
@@ -1004,7 +1004,7 @@ fn codex_wrong_matrix_version_fails_closed() {
     let ctx = TestCtx::new("lr-codex-bad-ver");
     let fixture = FixtureRoot::new();
     ctx.make_codex_stub();
-    fixture.edit_json("adapters/compatibility/v0.4.0.json", |v| {
+    fixture.edit_json("adapters/compatibility/v0.4.1.json", |v| {
         v["version"] = json!("9.9.9");
     });
     let out = ctx.launch_fixture_codex(&fixture, &["codex", "researcher"]);
@@ -1021,7 +1021,7 @@ fn codex_role_absent_from_consumers_fails_closed() {
     let ctx = TestCtx::new("lr-codex-no-consumer");
     let fixture = FixtureRoot::new();
     ctx.make_codex_stub();
-    fixture.edit_json("adapters/compatibility/v0.4.0.json", |v| {
+    fixture.edit_json("adapters/compatibility/v0.4.1.json", |v| {
         if let Some(arr) = v["profiles"].as_array_mut() {
             for p in arr {
                 if p["profile"] == "Economy" {
@@ -1044,7 +1044,7 @@ fn codex_missing_model_for_resolved_profile_fails_closed() {
     let ctx = TestCtx::new("lr-codex-no-model");
     let fixture = FixtureRoot::new();
     ctx.make_codex_stub();
-    fixture.edit_json("adapters/compatibility/v0.4.0.json", |v| {
+    fixture.edit_json("adapters/compatibility/v0.4.1.json", |v| {
         if let Some(arr) = v["profiles"].as_array_mut() {
             for p in arr {
                 if p["profile"] == "Economy"
@@ -1069,7 +1069,7 @@ fn codex_missing_effort_for_resolved_profile_fails_closed() {
     let ctx = TestCtx::new("lr-codex-no-effort");
     let fixture = FixtureRoot::new();
     ctx.make_codex_stub();
-    fixture.edit_json("adapters/compatibility/v0.4.0.json", |v| {
+    fixture.edit_json("adapters/compatibility/v0.4.1.json", |v| {
         if let Some(arr) = v["profiles"].as_array_mut() {
             for p in arr {
                 if p["profile"] == "Economy"
@@ -1094,7 +1094,7 @@ fn codex_substituted_model_used_verbatim() {
     let ctx = TestCtx::new("lr-codex-sub-model");
     let fixture = FixtureRoot::new();
     ctx.make_codex_stub();
-    fixture.edit_json("adapters/compatibility/v0.4.0.json", |v| {
+    fixture.edit_json("adapters/compatibility/v0.4.1.json", |v| {
         if let Some(arr) = v["profiles"].as_array_mut() {
             for p in arr {
                 if p["profile"] == "Economy" {
@@ -1179,7 +1179,7 @@ fn red_green_matrix_schema_tampering_flips_valid_codex_to_reject() {
     ctx.make_codex_stub();
     let ok = ctx.launch_fixture_codex(&fixture, &["codex", "researcher"]);
     assert_status(&ok, 0, "valid codex fixture before tamper");
-    fixture.edit_json("adapters/compatibility/v0.4.0.json", |v| {
+    fixture.edit_json("adapters/compatibility/v0.4.1.json", |v| {
         v["schema"] = json!("bogus");
     });
     let bad = ctx.launch_fixture_codex(&fixture, &["codex", "researcher"]);
@@ -1205,7 +1205,7 @@ fn release_no_flag_and_pinned_release_emit_equivalent_descriptors() {
 
             let pinned_out = ctx.run_direct_only(
                 Some(&shim_dir),
-                &[client, role, "--release", "0.4.0"],
+                &[client, role, "--release", "0.4.1"],
                 None,
                 &extra,
             );
@@ -1250,7 +1250,7 @@ fn release_prior_releases_fail_closed_before_matrix_read() {
     let ctx = TestCtx::new("lr-rel-prior");
     let fixture = FixtureRoot::new();
     ctx.make_codex_stub();
-    for prior in ["0.2.0", "0.3.0"] {
+    for prior in ["0.2.0", "0.3.0", "0.4.0"] {
         let out = ctx.run_with_parity(
             Some(&fixture.shim_path()),
             &["codex", "researcher", "--release", prior],
@@ -1259,7 +1259,7 @@ fn release_prior_releases_fail_closed_before_matrix_read() {
         );
         assert_status(&out, 2, &format!("prior release {prior}"));
         assert!(out.combined.contains("--release"), "{}", out.combined);
-        assert!(out.combined.contains("0.4.0"), "{}", out.combined);
+        assert!(out.combined.contains("0.4.1"), "{}", out.combined);
         assert!(
             !out.combined.contains("loom-role-launch/v1"),
             "{}",
@@ -1346,7 +1346,7 @@ fn release_future_release_fails_closed_with_pin_message() {
     let out = ctx.launch_fixture(&fixture, &["claude", "researcher", "--release", "0.5.0"]);
     assert_status(&out, 2, "future --release 0.5.0");
     assert!(out.combined.contains("--release"), "{}", out.combined);
-    assert!(out.combined.contains("0.4.0"), "{}", out.combined);
+    assert!(out.combined.contains("0.4.1"), "{}", out.combined);
     assert!(
         !out.combined.contains("loom-role-launch/v1"),
         "{}",
@@ -1358,7 +1358,7 @@ fn release_future_release_fails_closed_with_pin_message() {
 fn release_matrix_version_mismatch_0_5_0_fails_closed() {
     let ctx = TestCtx::new("lr-rel-matrix-mismatch");
     let fixture = FixtureRoot::new();
-    fixture.edit_json("adapters/compatibility/v0.4.0.json", |v| {
+    fixture.edit_json("adapters/compatibility/v0.4.1.json", |v| {
         v["version"] = json!("0.5.0");
     });
     let out = ctx.launch_fixture(&fixture, &["claude", "researcher"]);
@@ -1376,11 +1376,11 @@ fn release_symlinked_matrix_fails_closed() {
     let fixture = FixtureRoot::new();
     let outside = ctx.path().join("outside-matrix.json");
     fs::copy(
-        common::repo_root().join("plugins/loom/adapters/compatibility/v0.4.0.json"),
+        common::repo_root().join("plugins/loom/adapters/compatibility/v0.4.1.json"),
         &outside,
     )
     .expect("copy outside matrix");
-    let matrix = fixture.path().join("adapters/compatibility/v0.4.0.json");
+    let matrix = fixture.path().join("adapters/compatibility/v0.4.1.json");
     fs::remove_file(&matrix).expect("remove matrix");
     symlink(&outside, &matrix).expect("symlink matrix");
 
@@ -1399,9 +1399,9 @@ fn release_missing_value_or_duplicate_flag_is_usage_error() {
         "claude",
         "researcher",
         "--release",
-        "0.4.0",
+        "0.4.1",
         "--release",
-        "0.4.0",
+        "0.4.1",
     ]);
     assert_status(&out_dup, 1, "duplicate --release");
 }

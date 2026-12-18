@@ -4,6 +4,13 @@ All notable changes to loom are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1]
+
+- M10 patch release — Zero-Node diagnostics, clean plugin packaging, and fast Rust test suite (macOS arm64):
+  - Removed the stale `node>=18` check from `loom doctor` (`src/doctor.rs` & `tests/integration/loom_doctor.rs`), making the runtime and local toolchain 100% Node-free.
+  - Added [`plugins/loom/.claude-plugin/icon.png`](plugins/loom/.claude-plugin/icon.png) and removed untracked `.DS_Store` files so `claude plugin validate --strict` passes with zero warnings.
+  - Consolidated all 22 Rust integration suites into `tests/integration/` (`1,088` tests total), added APFS `clonefile(2)` / cached external stubs, in-process `loom::validate::run_captured` with first-parent commit ancestry caching, and direct `loom coord` dispatch in `loom land`, cutting dual-Bash `scripts/check` runtime from `15m13s` (Bats) / `3m36s` to ~`1m38s`.
+
 ## [0.4.0]
 
 - M10 — Native Rust runtime, autopilot runner, Tier 3 host execution, and stack gates (macOS arm64):

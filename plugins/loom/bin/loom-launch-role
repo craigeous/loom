@@ -2,7 +2,7 @@
 # loom-launch-role — shim delegating to the native Rust `loom launch-role` subcommand.
 set -u
 
-DEFAULT_COMPATIBILITY_RELEASE="0.4.0"
+DEFAULT_COMPATIBILITY_RELEASE="0.4.1"
 
 _self_dir() {
     local src="${BASH_SOURCE[0]}" dir link i=0

@@ -276,7 +276,7 @@ stage "toolchain contract and pinned digests"
 for command_name in bash curl git id jq stat tar awk; do require_command "$command_name"; done
 jq -e '
   . == {
-    contract:"loom-check-toolchain/v1", productVersion:"0.4.0",
+    contract:"loom-check-toolchain/v1", productVersion:"0.4.1",
     tools:{shfmt:"3.13.1",shellcheck:"0.11.0"},
     runtimeFloors:{bash:"3.2",git:"2.34",jq:"1.6"},
     actions:{checkout:"11bd71901bbe5b1630ceea73d27597364c9af683"},

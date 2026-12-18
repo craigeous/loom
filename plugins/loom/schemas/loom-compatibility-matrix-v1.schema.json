@@ -7,7 +7,7 @@
   "properties": {
     "schema": { "const": "loom-compatibility-matrix/v1" },
     "product": { "const": "loom" },
-    "version": { "type": "string", "pattern": "^0\\.[234]\\.0$" },
+    "version": { "type": "string", "pattern": "^0\\.(?:[23]\\.0|4\\.[01])$" },
     "clientFloors": { "type": "object", "additionalProperties": false, "required": ["claude", "codex"], "properties": { "claude": { "const": "2.1.216" }, "codex": { "const": "0.144.6" }, "antigravity": { "type": "string" } } },
     "hostFloors": {
       "type": "object",

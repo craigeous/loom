@@ -13,6 +13,7 @@ const RELATIVE_LINK_ALLOWLIST: &str = "scripts/validation/relative-link-allowlis
 const V020_RELEASE_EVIDENCE_REL: &str = ".docs/evaluations/release-evidence/v0.2.0.json";
 const V030_RELEASE_EVIDENCE_REL: &str = ".docs/evaluations/release-evidence/v0.3.0.json";
 const V040_RELEASE_EVIDENCE_REL: &str = ".docs/evaluations/release-evidence/v0.4.0.json";
+const V041_RELEASE_EVIDENCE_REL: &str = ".docs/evaluations/release-evidence/v0.4.1.json";
 const RELEASE_EVIDENCE_SCHEMA_REL: &str =
     "plugins/loom/schemas/loom-release-evidence-v1.schema.json";
 
@@ -2685,9 +2686,9 @@ fn host_binding_valid_tree_passes_and_v0_2_0_fixtures_roots_are_byte_unchanged_a
 }
 
 #[test]
-fn host_binding_missing_or_wrong_host_floors_in_v0_4_0_json_is_reported() {
+fn host_binding_missing_or_wrong_host_floors_in_v0_4_1_json_is_reported() {
     let f = MetadataFixture::new();
-    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.0.json", |v| {
+    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.1.json", |v| {
         v.as_object_mut().unwrap().remove("hostFloors");
     });
     let out = f.metadata();
@@ -2699,7 +2700,7 @@ fn host_binding_missing_or_wrong_host_floors_in_v0_4_0_json_is_reported() {
     );
 
     let f = MetadataFixture::new();
-    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.0.json", |v| {
+    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.1.json", |v| {
         v["hostFloors"].as_object_mut().unwrap().remove("orca");
     });
     let out = f.metadata();
@@ -2711,7 +2712,7 @@ fn host_binding_missing_or_wrong_host_floors_in_v0_4_0_json_is_reported() {
     );
 
     let f = MetadataFixture::new();
-    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.0.json", |v| {
+    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.1.json", |v| {
         v["hostFloors"]["hc"]["floor"] = json!("0.1.15");
     });
     let out = f.metadata();
@@ -2723,7 +2724,7 @@ fn host_binding_missing_or_wrong_host_floors_in_v0_4_0_json_is_reported() {
     );
 
     let f = MetadataFixture::new();
-    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.0.json", |v| {
+    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.1.json", |v| {
         v["hostFloors"]["hc"]["helper"] = json!("wrong-helper");
     });
     let out = f.metadata();
@@ -2735,7 +2736,7 @@ fn host_binding_missing_or_wrong_host_floors_in_v0_4_0_json_is_reported() {
     );
 
     let f = MetadataFixture::new();
-    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.0.json", |v| {
+    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.1.json", |v| {
         v["hostFloors"]["orca"]["floor"] = json!("1.4.249");
     });
     let out = f.metadata();
@@ -2747,7 +2748,7 @@ fn host_binding_missing_or_wrong_host_floors_in_v0_4_0_json_is_reported() {
     );
 
     let f = MetadataFixture::new();
-    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.0.json", |v| {
+    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.1.json", |v| {
         v["hostFloors"]["orca"]["helper"] = json!("wrong-helper");
     });
     let out = f.metadata();
@@ -2793,7 +2794,7 @@ fn host_binding_unexpected_files_in_hosts_directory_or_wrong_floor_are_reported(
 fn host_binding_fixture_drifting_from_live_binding_or_missing_fixture_is_reported() {
     let f = MetadataFixture::new();
     f.mutate_json(
-        "plugins/loom/adapters/fixtures/v0.4.0/metadata/host-hc.json",
+        "plugins/loom/adapters/fixtures/v0.4.1/metadata/host-hc.json",
         |v| {
             v["floor"] = json!("0.1.17");
         },
@@ -2807,19 +2808,19 @@ fn host_binding_fixture_drifting_from_live_binding_or_missing_fixture_is_reporte
     );
 
     let f = MetadataFixture::new();
-    f.remove("plugins/loom/adapters/fixtures/v0.4.0/metadata/host-hc.json");
+    f.remove("plugins/loom/adapters/fixtures/v0.4.1/metadata/host-hc.json");
     let out = f.metadata();
     assert_eq!(out.status, 1, "{}", out.combined);
     assert!(
         out.combined
-            .contains("missing v0.4.0 host-hc metadata fixture"),
+            .contains("missing v0.4.1 host-hc metadata fixture"),
         "{}",
         out.combined
     );
 
     let f = MetadataFixture::new();
     f.mutate_json(
-        "plugins/loom/adapters/fixtures/v0.4.0/metadata/host-orca.json",
+        "plugins/loom/adapters/fixtures/v0.4.1/metadata/host-orca.json",
         |v| {
             v["floor"] = json!("1.4.251");
         },
@@ -2833,12 +2834,12 @@ fn host_binding_fixture_drifting_from_live_binding_or_missing_fixture_is_reporte
     );
 
     let f = MetadataFixture::new();
-    f.remove("plugins/loom/adapters/fixtures/v0.4.0/metadata/host-orca.json");
+    f.remove("plugins/loom/adapters/fixtures/v0.4.1/metadata/host-orca.json");
     let out = f.metadata();
     assert_eq!(out.status, 1, "{}", out.combined);
     assert!(
         out.combined
-            .contains("missing v0.4.0 host-orca metadata fixture"),
+            .contains("missing v0.4.1 host-orca metadata fixture"),
         "{}",
         out.combined
     );
@@ -2947,7 +2948,7 @@ fn antigravity_root_antigravity_plugin_root_v1_validates_against_schema_and_reje
 
     let f = MetadataFixture::new();
     f.mutate_json(
-        "plugins/loom/adapters/fixtures/v0.4.0/metadata/root-antigravity.json",
+        "plugins/loom/adapters/fixtures/v0.4.1/metadata/root-antigravity.json",
         |v| {
             v["expectedVersion"] = json!("0.4.0");
         },
@@ -2961,21 +2962,21 @@ fn antigravity_root_antigravity_plugin_root_v1_validates_against_schema_and_reje
     );
 
     let f = MetadataFixture::new();
-    f.remove("plugins/loom/adapters/fixtures/v0.4.0/metadata/root-antigravity.json");
+    f.remove("plugins/loom/adapters/fixtures/v0.4.1/metadata/root-antigravity.json");
     let out = f.metadata();
     assert_eq!(out.status, 1, "expected exit 1:\n{}", out.combined);
     assert!(
         out.combined
-            .contains("missing v0.4.0 root-antigravity metadata fixture"),
+            .contains("missing v0.4.1 root-antigravity metadata fixture"),
         "{}",
         out.combined
     );
 }
 
 #[test]
-fn antigravity_root_v0_4_0_matrix_client_floors_antigravity_drift_or_omission_is_reported() {
+fn antigravity_root_v0_4_1_matrix_client_floors_antigravity_drift_or_omission_is_reported() {
     let f = MetadataFixture::new();
-    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.0.json", |v| {
+    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.1.json", |v| {
         v["clientFloors"]
             .as_object_mut()
             .unwrap()
@@ -2991,7 +2992,7 @@ fn antigravity_root_v0_4_0_matrix_client_floors_antigravity_drift_or_omission_is
     );
 
     let f = MetadataFixture::new();
-    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.0.json", |v| {
+    f.mutate_json("plugins/loom/adapters/compatibility/v0.4.1.json", |v| {
         v["clientFloors"]["antigravity"] = json!("1.4.11");
     });
     let out = f.metadata();
@@ -3105,5 +3106,41 @@ fn release_evidence_valid_v0_4_0_5_harness_record_passes_metadata_and_release_0_
     let out = f.metadata();
     assert_eq!(out.status, 0, "expected exit 0:\n{}", out.combined);
     let out = f.validate(&["--release", "0.4.0"]);
+    assert_eq!(out.status, 0, "expected exit 0:\n{}", out.combined);
+}
+
+#[test]
+fn release_evidence_release_0_4_1_fails_when_v0_4_1_json_is_absent() {
+    let f = MetadataFixture::new();
+    let target = f.path().join(V041_RELEASE_EVIDENCE_REL);
+    if target.exists() {
+        fs::remove_file(&target).unwrap();
+    }
+    let out = f.validate(&["--release", "0.4.1"]);
+    assert_eq!(out.status, 1, "{}", out.combined);
+    assert!(
+        out.combined
+            .contains("release evidence record is required for --release 0.4.1"),
+        "{}",
+        out.combined
+    );
+}
+
+#[test]
+fn release_evidence_valid_v0_4_1_5_harness_record_passes_metadata_and_release_0_4_1() {
+    let f = MetadataFixture::new();
+    f.install_five_harness_release_evidence(
+        "0.4.1",
+        "v0.4.1",
+        "plugins/loom/adapters/compatibility/v0.4.1.json",
+        V041_RELEASE_EVIDENCE_REL,
+    );
+    let schema = common::repo_root().join(RELEASE_EVIDENCE_SCHEMA_REL);
+    let doc: Value = serde_json::from_str(&f.read(V041_RELEASE_EVIDENCE_REL)).unwrap();
+    common::validate_json_schema(&schema, &doc).expect("v0.4.1 5-harness record matches schema");
+
+    let out = f.metadata();
+    assert_eq!(out.status, 0, "expected exit 0:\n{}", out.combined);
+    let out = f.validate(&["--release", "0.4.1"]);
     assert_eq!(out.status, 0, "expected exit 0:\n{}", out.combined);
 }

@@ -2011,7 +2011,7 @@ fn release_fixture_drift_fails_independently() {
     let dir = make_metadata_root();
     mutate_json(
         dir.path(),
-        "plugins/loom/adapters/fixtures/v0.4.0/metadata/claude-manifest.json",
+        "plugins/loom/adapters/fixtures/v0.4.1/metadata/claude-manifest.json",
         |v| {
             v["description"] = json!("fixture drift");
         },
@@ -2054,7 +2054,7 @@ fn release_fixture_equality_preserves_array_order() {
     let dir = make_metadata_root();
     mutate_json(
         dir.path(),
-        "plugins/loom/adapters/fixtures/v0.4.0/metadata/compatibility.json",
+        "plugins/loom/adapters/fixtures/v0.4.1/metadata/compatibility.json",
         |v| {
             v["workflows"].as_array_mut().unwrap().reverse();
         },

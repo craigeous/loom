@@ -461,7 +461,8 @@
 .docs/evaluations/adr-0011-playbook-conformance-eval.md	rule:authority	Historical record cites a wrapped, plan-named authority line; record is not rewritten.
 .docs/evaluations/author-identity-enforcement-guard-eval.md	rule:authority	Historical record cites a wrapped, path-named research authority line; record is not rewritten.
 .docs/evaluations/0032-release-client-mapping-and-retirement-of-dogfood-tier-eval.md	rule:eval-sequence	Historical evaluation sequence began at Round 1 (the evaluator numbered the first review 1); the record is not renumbered.
-.docs/evaluations/hc-guard-deny-policy-plan-eval.md	rule:eval-sequence	Historical evaluation sequence began at Round 1 (the evaluator numbered the first review 1); the record is not renumbered.
+.docs/evaluations/2026-11-02-hc-guard-deny-policy-eval.md	rule:eval-sequence	Historical pre-rebase reviewed commit 616ac3e is absent from repository history (pruned after landing); the record is not rewritten.
+.docs/evaluations/hc-guard-deny-policy-eval.md	rule:eval-sequence	Historical pre-rebase reviewed commit b32ba31 is absent from repository history (pruned after landing); the record is not rewritten.
 .docs/evaluations/hc-host-adapter-plan-eval.md	rule:eval-sequence	Historical evaluation sequence began at Round 1 (the evaluator numbered the first review 1); the record is not renumbered.
 .docs/evaluations/hc-live-probe-plan-eval.md	rule:eval-sequence	Historical evaluation sequence began at Round 1 (the evaluator numbered the first review 1); the record is not renumbered.
 .docs/evaluations/herdr-surface-retirement-plan-eval.md	rule:eval-sequence	Historical evaluation sequence began at Round 1 (the evaluator numbered the first review 1); the record is not renumbered.

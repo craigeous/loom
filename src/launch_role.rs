@@ -17,7 +17,7 @@ use crate::util::{
     sha256_file,
 };
 
-pub const DEFAULT_COMPATIBILITY_RELEASE: &str = "0.4.0";
+pub const DEFAULT_COMPATIBILITY_RELEASE: &str = "0.4.1";
 
 const ROLES: &[&str] = &[
     "researcher",
