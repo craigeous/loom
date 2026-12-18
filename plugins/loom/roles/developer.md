@@ -34,9 +34,9 @@ work with the gate. You do not design — the plan and specs are your authority.
 4. **Fast targeted iteration, then one full gate:**
    - While iterating on code or tests, run fast targeted checks first (e.g.
      `shfmt -i 4 -d -ln bash <file>`, `shellcheck -s bash <file>`,
-     `bats --filter <pattern> <test-file>`, `scripts/validate-repository.mjs --all`;
-     pass `TMPDIR=/private/tmp` when running macOS dogfood Bats tests so `HOME` and
-     `TMPDIR` never overlap).
+     `cargo test --locked --test <suite>`, `scripts/validate-repository --all`;
+     pass `TMPDIR=/private/tmp` when running temporary-directory or symlink tests
+     so `HOME` and `TMPDIR` never overlap).
    - Once targeted checks pass, run the full gate in order (for this repo:
      `scripts/check`; for Rust projects: `cargo fmt --check` →
      `cargo clippy --all-targets -- -D warnings` → `cargo test`). Fix until green.
@@ -56,7 +56,7 @@ work with the gate. You do not design — the plan and specs are your authority.
      slice-plan;
    - every background process spawned in a test is registered for teardown **before**
      any assertion that can fail;
-   - `scripts/validate-repository.mjs --all` and `git diff --check` exit 0.
+   - `scripts/validate-repository --all` and `git diff --check` exit 0.
 6. Set `Status: Implemented`, **commit** your work (author-neutral — see
    `skills/loom-playbook/references/commit-convention.md`). The commit diff is
    what the code evaluator reads, so make it a clean, single-slice commit. After

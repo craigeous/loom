@@ -25,7 +25,7 @@ A thin orchestrator (or the deterministic `loom run` CLI) selects the workflow p
 ### Prerequisites & Supported Platforms
 
 - **OS:** macOS 14+ on Apple silicon (`arm64`) for `v0.2.0`, `v0.3.0`, and `v0.4.0`. Ubuntu 22.04/24.04 x86-64 CI remains deferred (`M10`); macOS Intel, Native Windows, PowerShell, Git Bash/MSYS2, Cygwin, and WSL are unsupported.
-- **Runtime tools:** Native Rust binary ([`Cargo.toml`](Cargo.toml)) for all `loom` subcommands and hooks (`doctor`, `host`, `run`, `decide`, `validate`, `profile`, `verify-identity`, `resolve-helper`, `hook`, `land`, `launch-role`, `host-hc`, `host-orca`, `coord`, `review`, `eval-workspace`); **Bash 3.2+**, **Git 2.34+**, and **jq 1.6+** for thin wrapper shims and test harnesses (zero Node.js required for runtime or `loom validate`).
+- **Runtime tools:** Native Rust binary ([`Cargo.toml`](Cargo.toml)) for all `loom` subcommands and hooks (`doctor`, `host`, `run`, `decide`, `validate`, `profile`, `verify-identity`, `resolve-helper`, `hook`, `land`, `launch-role`, `host-hc`, `host-orca`, `coord`, `review`, `eval-workspace`); **Bash 3.2+**, **Git 2.34+**, and **jq 1.6+** for thin wrapper shims (zero Node.js or Bats required).
 - **Clients & hosts:** Claude Code `>= 2.1.216`, Codex CLI `>= 0.144.6`, Antigravity CLI `>= 1.4.12`, plus hosts Orca `>= 1.4.250` and Herdr (`hc`) `>= 0.1.16` ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)). Newer client versions require release evidence per [spec 10](.docs/spec/10-packaging.md).
 - **Plugin dependencies:** none (zero external plugin dependencies).
 
@@ -335,7 +335,7 @@ Current milestone: M10
 - **M3 — Identity Guards & PreCompact Backstop**: Raw-command identity scanning (`git-identity-guard.sh`), post-command verification (`loom-verify-identity`), role-governance enforcement (`role-governance-guard.sh`), and per-session write-ahead PreCompact backstops (`precompact-write-ahead-backstop.sh`).
 - **M4 — Local Review Orchestration**: Loom-owned review finders, deterministic findings assembly (`loom-review`), and complete local review loop without external plugins.
 - **M5 — Evaluation Trust Model**: Sanitized evaluation workspaces, bounded gate reruns in isolated scratch workspaces, and schema-valid evaluation recording (`loom-eval-workspace`).
-- **M6 — Executable Checks & Living Document Shape**: Foundation diagnostics (`loom doctor`), mechanical documentation state validation (`validate-repository.mjs --all`), and living document shape and milestone synchronization rules.
+- **M6 — Executable Checks & Living Document Shape**: Foundation diagnostics (`loom doctor`), mechanical documentation state validation (`loom validate --all`), and living document shape and milestone synchronization rules.
 - **M7 — Packaging Conformance & README Refresh**: Canonical MIT license, `[0.2.0]` changelog, CommonMark fence tracking, multi-client install guides, and platform documentation.
 - **M8 — Process Cost & Repository Noise**: Paired workflow benchmark harness (`scripts/workflow-benchmark.sh`), risk-tiered `light` / `standard` / `strict` workflow profiles (`plugins/loom/bin/loom-profile`), and single-commit squash landing ([ADR 0028](.docs/ADR/0028-landing-history-policy.md)).
 - **M9 — Client Compatibility & Native App Integration**: Full five-harness `v0.3.0` matrix across Claude Code CLI, Codex CLI, Antigravity CLI, Orca host, and Herdr (`hc`) host; host evaluator delegation to isolated cold POSIX workspaces ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)); cross-family evaluation invariant enforcement; and published `v0.3.0` release evidence.
@@ -350,7 +350,7 @@ Current milestone: M10
 Run the complete pinned gate from any working directory (on macOS, set `TMPDIR=/private/tmp` so symlinked temp dirs do not trip canonicalization checks):
 
 ```sh
-TMPDIR=/private/tmp LOOM_BATS_JOBS=4 /absolute/path/to/loom/scripts/check </dev/null
+TMPDIR=/private/tmp /absolute/path/to/loom/scripts/check </dev/null
 ```
 
 For fast local validation while editing docs or metadata (zero Node.js required):
@@ -361,7 +361,7 @@ plugins/loom/bin/loom validate --root /absolute/path/to/loom --all
 scripts/validate-repository --root /absolute/path/to/loom --all
 ```
 
-The pinned `scripts/check` harness uses `shfmt` 3.13.1, `ShellCheck` 0.11.0, `Bats` 1.13.0, and Claude Code 2.1.216 (running under `Node` 22.17.0); runtime commands, hooks, and `loom validate` run natively via the compiled Rust `loom` binary with Bash 3.2+, Git 2.34+, and jq 1.6+ for thin shims. The exact supported client floors are Claude Code 2.1.216 and Codex CLI 0.144.6. In `v0.3.0`, Antigravity CLI 1.4.12, Orca host 1.4.250, and Herdr (`hc`) host 0.1.16 are additionally admitted on macOS 14+ Apple silicon ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)). 1024 Bats tests (a snapshot count, not a permanent guarantee) verify end-to-end coordination, evaluation workspaces, review finders, identity/role guards, landing, profiles, `loom run`, `loom decide`, `loom validate`, and role routing.
+The pinned `scripts/check` harness uses `shfmt` 3.13.1, `ShellCheck` 0.11.0, Cargo (`cargo fmt` / `cargo clippy` / `cargo test`), native `loom validate`, and `claude plugin validate --strict` when `claude` is installed (zero Node.js or Bats required); runtime commands, hooks, and `loom validate` execute natively via the compiled Rust `loom` binary with Bash 3.2+, Git 2.34+, and jq 1.6+ for thin shims. The exact supported client floors are Claude Code 2.1.216 and Codex CLI 0.144.6. In `v0.3.0`, Antigravity CLI 1.4.12, Orca host 1.4.250, and Herdr (`hc`) host 0.1.16 are additionally admitted on macOS 14+ Apple silicon ([ADR 0034](.docs/ADR/0034-admit-antigravity-orca-and-herdr-to-v0.3-scope.md)). Over 1,080 native Rust unit and integration tests under [`src/`](src) and [`tests/`](tests) verify end-to-end coordination, evaluation workspaces, review finders, identity/role guards, landing, profiles, `loom run`, `loom decide`, `loom validate`, shim parity, `scripts/check` hardening, and role routing.
 
 The `v0.2.0`, `v0.3.0`, and `v0.4.0` host baseline is macOS 14+ on Apple silicon (`arm64`) only; Ubuntu 22.04/24.04 x86-64 CI remains deferred, and Native Windows, PowerShell, Git Bash/MSYS2, Cygwin, and WSL are unsupported. Bash 5.x is release evidence (`bashRuns.bash5` in the release record). Live conformance records are checked in at `.docs/evaluations/release-evidence/v0.2.0.json`, `.docs/evaluations/release-evidence/v0.3.0.json`, and `.docs/evaluations/release-evidence/v0.4.0.json`. A (platform, harness) pair is supported only with its complete release record ([spec 10](.docs/spec/10-packaging.md)).
 

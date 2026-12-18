@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 use crate::util::{run_git, run_git_raw, sha256_bytes};
 use schema::{CompiledSchema, deep_equal, json_type};
 
-const USAGE_TEXT: &str = "usage: validate-repository.mjs [--root PATH] (--metadata|--links|--all) [--baseline REF] [--release VERSION]";
+const USAGE_TEXT: &str = "usage: validate-repository [--root PATH] (--metadata|--links|--all) [--baseline REF] [--release VERSION]";
 
 const INDEPENDENT_EVALUATION_CLAIM: &str =
     "independent cold-agent evaluation with controlled inputs";

@@ -2,7 +2,7 @@
 # loom-resolve-helper — shim delegating to the native Rust `loom resolve-helper` subcommand.
 set -u
 
-# Contract metadata checked by repository-validation.bats and loom-review.bats:
+# Contract metadata checked by tests/repository_validation_docs.rs and tests/loom_review.rs:
 # shellcheck disable=SC2034
 ALLOWED_HELPERS=(loom-coord loom-verify-identity loom-review loom-eval-workspace loom-doctor loom-profile)
 

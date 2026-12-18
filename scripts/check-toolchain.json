@@ -2,12 +2,10 @@
   "contract": "loom-check-toolchain/v1",
   "productVersion": "0.4.0",
   "tools": {
-    "shfmt": "3.13.1", "shellcheck": "0.11.0", "bats": "1.13.0", "claude": "2.1.216", "node": "22.17.0",
-    "ajv": "8.17.1", "ajv-formats": "3.0.1", "yaml": "2.8.0", "markdown-it": "14.1.0", "github-slugger": "2.0.0"
+    "shfmt": "3.13.1", "shellcheck": "0.11.0"
   },
   "runtimeFloors": { "bash": "3.2", "git": "2.34", "jq": "1.6" },
   "actions": { "checkout": "11bd71901bbe5b1630ceea73d27597364c9af683" },
-  "packageLockSha256": "a3e23f973383d493c006f9ef8676296ba36f75850f0695a4f6d88489d321b327",
   "workflow": {
     "path": ".github/workflows/check.yml",
     "sha256": "e2a7e4a93afc811065c536d62e704d1e987341210ee245bef1ceb4d82b4b5c76",
@@ -38,11 +36,7 @@
     { "tool": "shfmt", "platform": "linux-x86_64", "archive": "binary", "url": "https://github.com/mvdan/sh/releases/download/v3.13.1/shfmt_v3.13.1_linux_amd64", "sha256": "fb096c5d1ac6beabbdbaa2874d025badb03ee07929f0c9ff67563ce8c75398b1" },
     { "tool": "shellcheck", "platform": "darwin-arm64", "archive": "tar.xz", "url": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.darwin.aarch64.tar.xz", "sha256": "56affdd8de5527894dca6dc3d7e0a99a873b0f004d7aabc30ae407d3f48b0a79" },
     { "tool": "shellcheck", "platform": "darwin-x86_64", "archive": "tar.xz", "url": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.darwin.x86_64.tar.xz", "sha256": "3c89db4edcab7cf1c27bff178882e0f6f27f7afdf54e859fa041fca10febe4c6" },
-    { "tool": "shellcheck", "platform": "linux-x86_64", "archive": "tar.xz", "url": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz", "sha256": "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198" },
-    { "tool": "node", "platform": "darwin-arm64", "archive": "tar.gz", "url": "https://nodejs.org/dist/v22.17.0/node-v22.17.0-darwin-arm64.tar.gz", "sha256": "615dda58b5fb41fad2be43940b6398ca56554cbe05800953afadc724729cb09e" },
-    { "tool": "node", "platform": "darwin-x86_64", "archive": "tar.gz", "url": "https://nodejs.org/dist/v22.17.0/node-v22.17.0-darwin-x64.tar.gz", "sha256": "c39c8ec3cdadedfcc75de0cb3305df95ae2aecebc5db8d68a9b67bd74616d2ad" },
-    { "tool": "node", "platform": "linux-x86_64", "archive": "tar.gz", "url": "https://nodejs.org/dist/v22.17.0/node-v22.17.0-linux-x64.tar.gz", "sha256": "0fa01328a0f3d10800623f7107fbcd654a60ec178fab1ef5b9779e94e0419e1a" },
-    { "tool": "bats", "platform": "all", "archive": "tar.gz", "url": "https://github.com/bats-core/bats-core/archive/refs/tags/v1.13.0.tar.gz", "sha256": "a85e12b8828271a152b338ca8109aa23493b57950987c8e6dff97ba492772ff3" }
+    { "tool": "shellcheck", "platform": "linux-x86_64", "archive": "tar.xz", "url": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz", "sha256": "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198" }
   ],
   "vendored": [
     { "path": "scripts/schemas/claude-plugin-2.1.216.schema.json", "purpose": "Claude manifest validation", "version": "Claude Code 2.1.216", "kind": "derived-local", "provenance": "claude plugin validate --strict observed contract", "retrieved": "2026-07-21", "sha256": "f6564114060d6daeb484243ba34b92e2a49ae90841d1c6e6fa393ca08405045c" },

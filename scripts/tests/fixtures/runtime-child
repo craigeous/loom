@@ -1,2 +1,0 @@
-#!/usr/bin/env bash
-printf 'executable-child BASH_VERSION=%s\n' "$BASH_VERSION"
