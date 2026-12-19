@@ -590,6 +590,12 @@ fn precompact_write_ahead_backstop() -> i32 {
 
     let session_coord_dir = git_dir.join("loom").join(format!("session-{session}"));
     let session_checkpoint = session_coord_dir.join("checkpoint");
+    let loom_role = std::env::var("LOOM_ROLE").unwrap_or_default();
+    let is_loom_session =
+        session_checkpoint.is_file() || session_coord_dir.is_dir() || !loom_role.is_empty();
+    if !is_loom_session {
+        return allow();
+    }
     let (coordinated, cur) = if session_checkpoint.is_file() {
         let chk = session_checkpoint.to_string_lossy();
         let hash_res = run_git(&repo_root, &["hash-object", "--", &chk]);

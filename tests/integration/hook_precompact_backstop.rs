@@ -162,6 +162,7 @@ fn run_hook(
         ("PLUGIN_ROOT", None),
         ("CLAUDE_PLUGIN_ROOT", None),
         ("HERDR_PLUGIN_ROOT", None),
+        ("LOOM_ROLE", None),
         ("LOOM_PRECOMPACT_LOG_CAP", None),
         ("GIT_CONFIG_GLOBAL", Some("/dev/null")),
         ("GIT_CONFIG_SYSTEM", Some("/dev/null")),
@@ -180,7 +181,10 @@ fn backstop_claude(cwd: Option<&Path>, payload: &str) -> common::CmdOutput {
     let input = format!("{payload}\n");
     run_hook(
         cwd,
-        &[("CLAUDE_PLUGIN_ROOT", Some(root.as_str()))],
+        &[
+            ("CLAUDE_PLUGIN_ROOT", Some(root.as_str())),
+            ("LOOM_ROLE", Some("orchestrator")),
+        ],
         Some(input.as_bytes()),
     )
 }
@@ -190,7 +194,10 @@ fn backstop_codex(cwd: Option<&Path>, payload: &str) -> common::CmdOutput {
     let input = format!("{payload}\n");
     run_hook(
         cwd,
-        &[("PLUGIN_ROOT", Some(root.as_str()))],
+        &[
+            ("PLUGIN_ROOT", Some(root.as_str())),
+            ("LOOM_ROLE", Some("orchestrator")),
+        ],
         Some(input.as_bytes()),
     )
 }
@@ -297,7 +304,10 @@ fn assert_fixture(client: &str, case_name: &str) {
     let root = real_plugin_root();
     let out = run_hook(
         Some(repo.path()),
-        &[(env_var, Some(root.as_str()))],
+        &[
+            (env_var, Some(root.as_str())),
+            ("LOOM_ROLE", Some("orchestrator")),
+        ],
         Some(payload.as_bytes()),
     );
 
@@ -610,6 +620,7 @@ fn t9_jq_absent_still_validates_and_blocks_stalled_manual_compaction() {
         &[
             ("PATH", Some(stub_path.as_str())),
             ("CLAUDE_PLUGIN_ROOT", Some(root.as_str())),
+            ("LOOM_ROLE", Some("orchestrator")),
         ],
         Some(input.as_bytes()),
     );
@@ -658,6 +669,7 @@ fn t12_auto_log_capped_at_loom_precompact_log_cap() {
             Some(repo.path()),
             &[
                 ("CLAUDE_PLUGIN_ROOT", Some(root.as_str())),
+                ("LOOM_ROLE", Some("orchestrator")),
                 ("LOOM_PRECOMPACT_LOG_CAP", Some("3")),
             ],
             Some(input.as_bytes()),
@@ -776,6 +788,7 @@ fn t12b_auto_log_no_non_tab_control_bytes_and_honors_cap() {
             Some(repo.path()),
             &[
                 ("CLAUDE_PLUGIN_ROOT", Some(root.as_str())),
+                ("LOOM_ROLE", Some("orchestrator")),
                 ("LOOM_PRECOMPACT_LOG_CAP", Some("5")),
             ],
             Some(input.as_bytes()),
@@ -810,6 +823,7 @@ fn t12b_invalid_or_leading_zero_log_cap_falls_back_to_200() {
             Some(repo.path()),
             &[
                 ("CLAUDE_PLUGIN_ROOT", Some(root.as_str())),
+                ("LOOM_ROLE", Some("orchestrator")),
                 ("LOOM_PRECOMPACT_LOG_CAP", Some(cap)),
             ],
             Some(input.as_bytes()),
@@ -1057,6 +1071,7 @@ fn root_dual_identical_plugin_and_claude_roots_selects_codex() {
     let envs = [
         ("PLUGIN_ROOT", Some(root.as_str())),
         ("CLAUDE_PLUGIN_ROOT", Some(root.as_str())),
+        ("LOOM_ROLE", Some("orchestrator")),
     ];
 
     let out1 = run_hook(Some(repo.path()), &envs, Some(input.as_bytes()));
@@ -1108,4 +1123,127 @@ fn herdr_root_retired_lone_herdr_plugin_root_fails_closed() {
         Some(input.as_bytes()),
     );
     assert_claude_block(&out, INVALID_MSG);
+}
+
+#[test]
+fn non_loom_session_allows_repeated_manual_compaction_even_with_stale_marker() {
+    let repo = TestRepo::new();
+    let root = real_plugin_root();
+    repo.write_marker("s-human", &repo.docs_sha);
+    let stale_input = format!(
+        "{}\n",
+        mk_json(Some("manual"), Some("s-human"), repo.path())
+    );
+
+    let out_claude = run_hook(
+        Some(repo.path()),
+        &[("CLAUDE_PLUGIN_ROOT", Some(root.as_str()))],
+        Some(stale_input.as_bytes()),
+    );
+    assert_eq!(
+        out_claude.status, 0,
+        "unexpected output: {}",
+        out_claude.combined
+    );
+    assert!(
+        out_claude.stdout.is_empty(),
+        "stdout: {:?}",
+        out_claude.stdout
+    );
+    assert!(
+        out_claude.stderr.is_empty(),
+        "stderr: {:?}",
+        out_claude.stderr
+    );
+
+    let out_codex = run_hook(
+        Some(repo.path()),
+        &[("PLUGIN_ROOT", Some(root.as_str()))],
+        Some(stale_input.as_bytes()),
+    );
+    assert_eq!(
+        out_codex.status, 0,
+        "unexpected output: {}",
+        out_codex.combined
+    );
+    assert!(
+        out_codex.stdout.is_empty(),
+        "stdout: {:?}",
+        out_codex.stdout
+    );
+    assert!(
+        out_codex.stderr.is_empty(),
+        "stderr: {:?}",
+        out_codex.stderr
+    );
+
+    let fresh_input = format!(
+        "{}\n",
+        mk_json(Some("manual"), Some("s-human-fresh"), repo.path())
+    );
+    let out_fresh = run_hook(
+        Some(repo.path()),
+        &[("CLAUDE_PLUGIN_ROOT", Some(root.as_str()))],
+        Some(fresh_input.as_bytes()),
+    );
+    assert_eq!(
+        out_fresh.status, 0,
+        "unexpected output: {}",
+        out_fresh.combined
+    );
+    assert!(
+        out_fresh.stdout.is_empty(),
+        "stdout: {:?}",
+        out_fresh.stdout
+    );
+    assert!(
+        out_fresh.stderr.is_empty(),
+        "stderr: {:?}",
+        out_fresh.stderr
+    );
+    assert!(
+        !repo.session_dir("s-human-fresh").exists(),
+        "non-Loom session should not create precompact state directory"
+    );
+}
+
+#[test]
+fn coordinated_session_blocks_stalled_manual_compaction_even_without_loom_role() {
+    let repo = TestRepo::new();
+    let root = real_plugin_root();
+    repo.coord("session-start", "sc-norole", "");
+    let input = format!(
+        "{}\n",
+        mk_json(Some("manual"), Some("sc-norole"), repo.path())
+    );
+    let envs = [("CLAUDE_PLUGIN_ROOT", Some(root.as_str()))];
+
+    let out1 = run_hook(Some(repo.path()), &envs, Some(input.as_bytes()));
+    assert_eq!(out1.status, 0, "first run failed: {}", out1.combined);
+    assert!(
+        repo.read_marker("sc-norole").starts_with("checkpoint:"),
+        "expected checkpoint: prefix in marker"
+    );
+
+    let out2 = run_hook(Some(repo.path()), &envs, Some(input.as_bytes()));
+    let msg = "loom write-ahead backstop: session checkpoint has not advanced before manual compaction (ADR 0013); write an advanced checkpoint via loom-coord checkpoint-write --session sc-norole, then retry.";
+    assert_claude_block(&out2, msg);
+}
+
+#[test]
+fn loom_role_session_blocks_stalled_manual_compaction_for_non_orchestrator_roles() {
+    let repo = TestRepo::new();
+    let root = real_plugin_root();
+    let input = format!("{}\n", mk_json(Some("manual"), Some("s-dev"), repo.path()));
+    let envs = [
+        ("CLAUDE_PLUGIN_ROOT", Some(root.as_str())),
+        ("LOOM_ROLE", Some("developer")),
+    ];
+
+    let out1 = run_hook(Some(repo.path()), &envs, Some(input.as_bytes()));
+    assert_eq!(out1.status, 0, "first run failed: {}", out1.combined);
+    assert_eq!(repo.read_marker("s-dev"), repo.docs_sha);
+
+    let out2 = run_hook(Some(repo.path()), &envs, Some(input.as_bytes()));
+    assert_claude_block(&out2, DOCS_BLOCK_MSG);
 }
